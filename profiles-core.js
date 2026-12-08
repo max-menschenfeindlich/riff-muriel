@@ -212,6 +212,8 @@
       open: (pid) => setActive(store, pid),
       // one key of any profile, without opening it (song counts in Settings, the phone's song cache)
       peek: (pid, key) => store.get(rawKey(pid, key)),
+      // writes one key of any profile without opening it (a profile photo set from Settings → Profiles)
+      poke: (pid, key, val) => (val == null ? store.remove(rawKey(pid, key)) : store.set(rawKey(pid, key), String(val))),
       isDevice,
       COLORS,
     };

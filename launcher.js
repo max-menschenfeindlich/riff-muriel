@@ -4,11 +4,11 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const NAME = 'Muriel';
-const COMMENT = 'Muriel - music player';
+const NAME = 'Muriel+';
+const COMMENT = 'Muriel+ - music player';
 // Must match build.appId and the ID main.js gives the process, so the Start Menu shortcut, a pinned taskbar
 // icon and the running window all share one taskbar identity (#23).
-const APP_ID = 'io.github.cloverscripts.muriel';
+const APP_ID = 'io.github.cloverscripts.murielplus';
 
 function winShortcutPath() {
   return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${NAME}.lnk`);

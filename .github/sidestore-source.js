@@ -13,7 +13,7 @@ const size = fs.statSync('Muriel.ipa').size;
 
 const app = {
   name: 'Muriel',
-  bundleIdentifier: 'io.github.cloverscripts.muriel',
+  bundleIdentifier: 'io.github.cloverscripts.murielplus',
   developerName: 'cloverscripts',
   subtitle: 'Free music player',
   iconURL: icon,
@@ -27,7 +27,7 @@ const app = {
 
 fs.writeFileSync('sidestore.json', JSON.stringify({
   name: 'Muriel',
-  identifier: 'io.github.cloverscripts.muriel.source',
+  identifier: 'io.github.cloverscripts.murielplus.source',
   iconURL: icon,
   website: `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/`,
   tintColor: '7C4DFF',
