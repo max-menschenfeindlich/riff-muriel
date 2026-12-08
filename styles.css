@@ -9150,3 +9150,8 @@ body.mini #btn-playbar-radio { display: none !important; }
 .playlist-suggestion .ps-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .playlist-suggestion .ps-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .playlist-suggestion .ps-artist { font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Muriel+: profile photos, friends */
+.profile-avatar.photo { overflow: hidden; }
+.friend-name-input { height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, .14); background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); font: inherit; }
+.friends-section .sync-device .btn-outline-pill svg, #section-friends .btn-outline-pill svg { margin-right: 4px; }

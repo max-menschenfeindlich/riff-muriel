@@ -15,7 +15,7 @@
   };
 
   const channel = build.channel || (window.Capacitor && window.Capacitor.getPlatform ? window.Capacitor.getPlatform() : '');
-  const api = core && core.releaseApi(build.repo || 'cloverscripts/riff-muriel', channel);
+  const api = core && core.releaseApi(build.repo || 'max-menschenfeindlich/riff-muriel', channel);
   const enabled = !!(api && build.sha && build.sha !== 'dev');
   const isAndroid = channel === 'android';
   // the in-app installer, when this build has one (null on iOS and in the browser)

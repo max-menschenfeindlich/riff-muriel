@@ -81,15 +81,20 @@
     'muriel_icon_pack', 'muriel_adv_intensity_bg', 'muriel_lyrics_source', 'muriel_word_source', 'muriel_track_trims',
     'muriel_blocked_artists', 'muriel_blocked_tracks'];
   const LISTENS_KEY = 'muriel_listens_v1';
-  const WATCH = new Map([...Object.entries(LISTS).map(([n, l]) => [l.key, n]), ...SETTINGS.map((k) => [k, 'settings']), [LISTENS_KEY, 'listens']]);
+  // Muriel+: the profile photo (profiles.js) follows with the library, whether or not the theme does
+  const PROFILE = ['muriel_profile_photo'];
+  const okProfileValue = (v) => v === null || (typeof v === 'string' && v.startsWith('data:image/') && v.length < 400e3);
+  const WATCH = new Map([...Object.entries(LISTS).map(([n, l]) => [l.key, n]), ...SETTINGS.map((k) => [k, 'settings']), ...PROFILE.map((k) => [k, 'profile']), [LISTENS_KEY, 'listens']]);
 
   const listItems = (name) => { const v = read(LISTS[name].key, []); return Array.isArray(v) ? v : []; };
   const settingValues = () => Object.fromEntries(SETTINGS.map((k) => [k, localStorage.getItem(k)]));
+  const profileValues = () => Object.fromEntries(PROFILE.map((k) => [k, localStorage.getItem(k)]));
   const lists = () => meta.lists || (meta.lists = {});
 
   function stamp(name) {
     const now = Date.now();
     if (name === 'settings') meta.settings = Core.stampMap(meta.settings || null, settingValues(), now);
+    else if (name === 'profile') meta.profile = Core.stampMap(meta.profile || null, profileValues(), now);
     else lists()[name] = Core.pruneMeta(Core.stampList(lists()[name] || null, listItems(name), LISTS[name].id, now), now, KEEP_TOMBSTONES);
   }
   const saveMeta = () => write(K.meta, meta);
@@ -111,6 +116,7 @@
       (s.lists || (s.lists = {}))[name] = { items: listItems(name), meta: lists()[name] };
     }
     if (cats.look && want('settings')) { stamp('settings'); s.settings = { values: settingValues(), meta: meta.settings }; }
+    if (cats.library && want('profile')) { stamp('profile'); s.profile = { values: profileValues(), meta: meta.profile }; }
     if (cats.history && want('listens')) { const mine = ownListens(); s.listens = { ...listens, ...(mine ? { [device.id]: mine } : {}) }; }
     if (cats.continue && want('np')) s.np = np;
     saveMeta();
@@ -153,6 +159,18 @@
       const res = Core.mergeMap({ values: settingValues(), meta: meta.settings }, theirs);
       meta.settings = res.meta;
       res.changedKeys.forEach((k) => { writeRaw(k, res.values[k]); changedKeys.push(k); });
+    }
+    if (r.profile && cats.library) {
+      stamp('profile');
+      const theirs = { values: {}, meta: {} };
+      for (const k of PROFILE) {
+        const v = r.profile.values && r.profile.values[k];
+        if (r.profile.meta && r.profile.meta[k] && okProfileValue(v)) { theirs.values[k] = v; theirs.meta[k] = r.profile.meta[k]; }
+      }
+      const res = Core.mergeMap({ values: profileValues(), meta: meta.profile }, theirs);
+      meta.profile = res.meta;
+      res.changedKeys.forEach((k) => writeRaw(k, res.values[k]));
+      if (res.changedKeys.length) { any = true; window.dispatchEvent(new Event('muriel:profile-photo')); }
     }
     if (r.listens && cats.history) {
       const res = Core.mergeById(listens, r.listens, device.id);

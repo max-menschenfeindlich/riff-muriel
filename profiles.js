@@ -16,7 +16,16 @@
     const n = parseInt(String(hex).slice(1), 16) || 0;
     return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6 ? '#1D1B20' : '#FFFFFF';
   };
-  const avatar = (p, size = '') => `<span class="profile-avatar${size ? ` ${size}` : ''}${p.emoji ? ' emoji' : ''}" style="background:${p.color};color:${inkOn(p.color)}" aria-hidden="true">${esc(p.emoji || initial(p.name))}</span>`;
+  // Muriel+: a real picture instead of the emoji, kept with the profile's own keys so Sync takes it to linked devices
+  const PHOTO = 'muriel_profile_photo';
+  const isPhoto = (v) => typeof v === 'string' && v.startsWith('data:image/');
+  const photoOf = (id) => { try { const v = id === P.id ? localStorage.getItem(PHOTO) : P.peek(id, PHOTO); return isPhoto(v) ? v : ''; } catch (e) { return ''; } };
+  const avatar = (p, size = '') => {
+    const photo = p.photo !== undefined ? p.photo : photoOf(p.id);
+    if (photo) return `<span class="profile-avatar photo${size ? ` ${size}` : ''}" style="background:${p.color} center/cover no-repeat url('${photo}')" aria-hidden="true"></span>`;
+    return `<span class="profile-avatar${size ? ` ${size}` : ''}${p.emoji ? ' emoji' : ''}" style="background:${p.color};color:${inkOn(p.color)}" aria-hidden="true">${esc(p.emoji || initial(p.name))}</span>`;
+  };
+  window.MurielProfileAvatar = avatar;
   // '1 playlist' / '{0} playlists', each translated as a whole
   const plural = (n, one, many) => (n === 1 ? I18n.T(`1 ${one}`) : I18n.Tf(`{0} ${many}`, n));
 
@@ -37,6 +46,7 @@
     try { if (C && C.state && C.state.isPlaying) C.togglePlay(); if (C && C.audio) C.audio.pause(); } catch (e) {}
     // frees this profile's id on the link service right away, so switching back connects without waiting
     try { if (window.MurielSync && window.MurielSync.stop) window.MurielSync.stop(); } catch (e) {}
+    try { if (window.MurielFriends && window.MurielFriends.stop) window.MurielFriends.stop(); } catch (e) {}
     closeMenu();
     const curtain = document.createElement('div');
     curtain.className = 'profile-curtain';
@@ -135,14 +145,15 @@
   }
 
   function form(p) {
-    const d = draft || (draft = { name: p ? p.name : '', color: p ? p.color : nextColor(), emoji: p ? p.emoji : '' });
-    const shown = { name: d.name || (p ? p.name : I18n.T('New profile')), color: d.color, emoji: d.emoji };
+    const d = draft || (draft = { name: p ? p.name : '', color: p ? p.color : nextColor(), emoji: p ? p.emoji : '', photo: p ? photoOf(p.id) : '' });
+    const shown = { name: d.name || (p ? p.name : I18n.T('New profile')), color: d.color, emoji: d.emoji, photo: d.photo };
     return `<form class="profile-form" data-id="${p ? esc(p.id) : ''}">
       <div class="profile-form-top">${avatar(shown, 'lg')}
         <input class="profile-name-input" name="name" value="${esc(d.name)}" maxlength="24" placeholder="Name" autocomplete="off" spellcheck="false" aria-label="Profile name" data-i18n-attr="placeholder aria-label">
       </div>
       <div class="profile-picks" aria-label="Color" data-i18n-attr="aria-label">${P.COLORS.map((c) => `<button type="button" class="profile-swatch${c === d.color ? ' on' : ''}" data-color="${c}" style="background:${c}" aria-label="${esc(I18n.Tf('Color {0}', c))}" aria-pressed="${c === d.color}"></button>`).join('')}</div>
       <div class="profile-picks" aria-label="Picture" data-i18n-attr="aria-label">${EMOJI.map((e) => `<button type="button" class="profile-emoji${e === d.emoji ? ' on' : ''}" data-emoji="${e}" aria-label="${esc(e ? I18n.Tf('Picture {0}', e) : I18n.T('First letter'))}" aria-pressed="${e === d.emoji}">${e || `<span class="profile-emoji-letter">${esc(initial(shown.name))}</span>`}</button>`).join('')}</div>
+      <div class="sync-row profile-photo-row"><button class="btn-outline-pill" type="button" data-act="photo" data-i18n>Choose a photo</button><button class="btn-outline-pill${d.photo ? '' : ' hidden'}" type="button" data-act="photo-clear" data-i18n>Remove photo</button></div>
       <div class="sync-row"><button class="btn-pill-primary" type="submit" data-i18n>${p ? 'Save' : 'Add profile'}</button><button class="btn-outline-pill" type="button" data-act="cancel" data-i18n>Cancel</button></div>
     </form>`;
   }
@@ -151,7 +162,9 @@
   function refreshPreview(f) {
     const id = f.dataset.id;
     const p = id ? P.list().find((q) => q.id === id) : null;
-    const shown = { name: draft.name || (p ? p.name : I18n.T('New profile')), color: draft.color, emoji: draft.emoji };
+    const shown = { name: draft.name || (p ? p.name : I18n.T('New profile')), color: draft.color, emoji: draft.emoji, photo: draft.photo };
+    const clear = f.querySelector('[data-act="photo-clear"]');
+    if (clear) clear.classList.toggle('hidden', !draft.photo);
     const old = f.querySelector('.profile-form-top .profile-avatar');
     if (old) old.outerHTML = avatar(shown, 'lg');
     const letter = f.querySelector('.profile-emoji-letter');
@@ -202,6 +215,14 @@
     const act = b.dataset.act;
     const id = b.dataset.id;
     const p = id ? P.list().find((q) => q.id === id) : null;
+    if (act === 'photo' && f) {
+      const M = window.MurielImage;
+      if (!M) return;
+      M.pick().then((file) => file && M.fit(file, 256)).then((url) => { if (url && draft) { draft.photo = url; refreshPreview(f); } })
+        .catch(() => toast(I18n.Tm("Couldn't open that image"), 'error'));
+      return;
+    }
+    if (act === 'photo-clear' && f) { draft.photo = ''; refreshPreview(f); return; }
     if (act === 'switch' && p) switchTo(p.id);
     else if (act === 'add') { adding = true; editing = null; draft = null; render(); focusName(); }
     else if (act === 'edit' && p) { editing = p.id; adding = false; draft = null; render(); focusName(); }
@@ -220,9 +241,11 @@
     try {
       if (f.dataset.id) {
         P.update(f.dataset.id, { name, color: draft.color, emoji: draft.emoji });
+        savePhoto(f.dataset.id, draft.photo);
         editing = null;
       } else {
         const p = P.create({ name, color: draft.color, emoji: draft.emoji });
+        savePhoto(p.id, draft.photo);
         adding = false;
         fresh = p.id;
         toast(I18n.Tm('Added {0}', p.name));
@@ -230,6 +253,12 @@
     } catch (err) { toast(I18n.Tm('Could not save: the storage is full'), 'error'); return; }
     draft = null;
     render();
+  }
+  // the open profile writes through localStorage so Sync notices; another profile's key is written directly
+  function savePhoto(id, photo) {
+    if ((photoOf(id) || '') === (photo || '')) return;
+    if (id === P.id) { if (photo) localStorage.setItem(PHOTO, photo); else localStorage.removeItem(PHOTO); }
+    else P.poke(id, PHOTO, photo || null);
   }
   function onInput(e) {
     if (!e.target.classList.contains('profile-name-input') || !draft) return;
@@ -260,4 +289,6 @@
   mount();
   // another language, or its words just came in: names and counts are put together here
   window.addEventListener('muriel:i18n', () => { if (!editing && !adding) render(); });
+  // a photo that came in from a linked device (sync.js)
+  window.addEventListener('muriel:profile-photo', () => { if (!editing && !adding) render(); else renderSwitcher(); });
 })();

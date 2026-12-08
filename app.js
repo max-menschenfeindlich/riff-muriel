@@ -9735,6 +9735,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         img.style.objectFit = 'cover';
         img.dataset.art = JSON.stringify(trackArtCandidates(firstTrack));
         img.onerror = () => {
+          // an image from an earlier render that fails late must not paint over what the container shows now
+          if (img.parentNode !== container) return;
           if (nextTrackArt(img)) return;
           container.classList.remove('cover-single');
           container.classList.add('cover-empty');
@@ -9762,7 +9764,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       img.loading = 'lazy';
       img.style.objectFit = 'cover';
       img.onerror = () => {
-        renderFallback();
+        if (img.parentNode === container) renderFallback();
       };
       container.appendChild(img);
       return;
@@ -10203,9 +10205,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const headerEl = document.querySelector('.playlist-detail-header');
     if (headerEl) {
+      headerEl._coverSrc = coverSrc;
       if (coverSrc) {
         getCoverDominantColors(coverSrc).then(([domColor]) => {
-          if (state.currentPlaylistId === playlistId) {
+          // a color worked out for the cover shown before (another playlist, or before a new cover) is dropped
+          if (state.currentPlaylistId === playlistId && headerEl._coverSrc === coverSrc) {
             headerEl.style.setProperty('--playlist-accent-color', domColor);
             document.documentElement.style.setProperty('--playlist-accent-color', domColor);
           }
@@ -10219,6 +10223,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.playlistTracksList) renderTracks(el.playlistTracksList, filtered, 'playlist');
     switchView('playlist-detail');
     renderPlaylistsList();
+    // playlist-cover.js and friends.js keep their buttons in the header up to date
+    window.dispatchEvent(new CustomEvent('muriel:playlist-open', { detail: pl }));
     if (opening) loadPlaylistSuggestions(pl, false);
   }
 
