@@ -52,20 +52,35 @@ jobs:
           MURIEL_KEY_PASSWORD: ${{ secrets.MURIEL_KEYSTORE_PASSWORD }}
           MURIEL_KEY_ALIAS: muriel
           MURIEL_VERSION_CODE: ${{ github.run_number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "$MURIEL_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/muriel-release.p12"
+          # Muriel+: without the secrets, the key is kept as an asset of a "signing-key" release (made on the
+          # first build), so every build is signed the same and updates install. Anyone can download it; set
+          # MURIEL_KEYSTORE_B64 / MURIEL_KEYSTORE_PASSWORD secrets to use a private key instead.
+          if [ -n "$MURIEL_KEYSTORE_B64" ]; then
+            echo "$MURIEL_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/muriel-release.p12"
+          else
+            export MURIEL_KEYSTORE_PASSWORD=murielplus-public MURIEL_KEY_PASSWORD=murielplus-public
+            if ! gh release download signing-key -R "$GITHUB_REPOSITORY" -p murielplus-release.p12 -D "$RUNNER_TEMP" 2>/dev/null; then
+              keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/murielplus-release.p12" -alias muriel \
+                -keyalg RSA -keysize 2048 -validity 10000 -storepass murielplus-public -keypass murielplus-public -dname "CN=MurielPlus"
+              gh release create signing-key -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/murielplus-release.p12" --prerelease \
+                --title "Signing key (keep this)" --notes "Used to sign MurielPlus.apk. Deleting it means the next APK won't install over the old one."
+            fi
+            mv "$RUNNER_TEMP/murielplus-release.p12" "$RUNNER_TEMP/muriel-release.p12"
+          fi
           export MURIEL_KEYSTORE="$RUNNER_TEMP/muriel-release.p12"
           export MURIEL_VERSION_NAME="$(node -p "require('./package.json').version")"
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../Muriel.apk
-          ls -lh ../Muriel.apk
+          cp app/build/outputs/apk/release/app-release.apk ../MurielPlus.apk
+          ls -lh ../MurielPlus.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Muriel-apk
-          path: Muriel.apk
+          name: MurielPlus-apk
+          path: MurielPlus.apk
 
       - name: Publish to the android-latest release
         if: github.ref == 'refs/heads/main'
@@ -78,11 +93,11 @@ jobs:
           if [ "$head" != "$GITHUB_SHA" ]; then echo "main is at ${head::7} now; not publishing ${GITHUB_SHA::7}"; exit 0; fi
           # downloads so far, kept across builds (GitHub resets the count when the file is replaced; the
           # website adds this to the new file's count). 3530 = downloads counted before this existed
-          before="$(bash .github/carry-downloads.sh android-latest Muriel.apk 3530)"
+          before="$(bash .github/carry-downloads.sh android-latest MurielPlus.apk 0)"
           ver="$(node -p "require('./package.json').version")"
           gh release delete android-latest --cleanup-tag --yes 2>/dev/null || true
-          gh release create android-latest Muriel.apk \
+          gh release create android-latest MurielPlus.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "Muriel for Android (latest build)" \
-            --notes "Muriel $ver. Build of ${GITHUB_SHA::7} (run ${{ github.run_number }}). Download Muriel.apk on your phone and open it to install. Allow installs from your browser/files app if Android asks.<!-- muriel-downloads-before: $before --><!-- muriel-version: $ver -->"
+            --title "Muriel+ for Android (latest build)" \
+            --notes "Muriel+ $ver. Build of ${GITHUB_SHA::7} (run ${{ github.run_number }}). Download MurielPlus.apk on your phone and open it to install. Allow installs from your browser/files app if Android asks.<!-- muriel-downloads-before: $before --><!-- muriel-version: $ver -->"
