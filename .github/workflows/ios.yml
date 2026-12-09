@@ -2,10 +2,8 @@ name: iOS build
 
 # Builds an unsigned Muriel.ipa on a GitHub macOS runner and publishes it to the rolling
 # "ios-latest" release. Sideload it with Sideloadly or AltStore/SideStore, which sign it with your Apple ID.
+# Dig: no iPhone build for this fork (it needs Apple signing secrets); start it by hand if ever needed
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', 'LICENSE', 'site/**']
   workflow_dispatch:
 
 permissions:
