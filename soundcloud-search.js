@@ -27,7 +27,7 @@ function toEntry(t) {
   };
 }
 
-// opts: { fetch(url) -> Response, clientId() -> Promise<string>, resetClientId() }
+// opts: { fetch(url) -> Response, clientId() -> Promise<string>, resetClientId(), keepUnplayable }
 async function searchSoundcloudApi(query, limit, opts) {
   const ask = async () => {
     const cid = await opts.clientId();
@@ -41,7 +41,9 @@ async function searchSoundcloudApi(query, limit, opts) {
   if (!r || !r.ok) throw new Error(`SoundCloud search answered ${r ? r.status : 'nothing'}`);
   const body = await r.json();
   if (!body || !Array.isArray(body.collection)) throw new Error('SoundCloud search: unexpected answer');
-  return body.collection.filter((t) => t && (t.kind === 'track' || t.kind === undefined) && playable(t)).slice(0, limit).map(toEntry);
+  // keepUnplayable (Dig): the search page lists them too, marked playable: false (they play from YouTube)
+  return body.collection.filter((t) => t && (t.kind === 'track' || t.kind === undefined) && (opts.keepUnplayable || playable(t)))
+    .slice(0, limit).map((t) => ({ ...toEntry(t), playable: playable(t) }));
 }
 
 module.exports = { searchSoundcloudApi, soundcloudSearchPlayable: playable };

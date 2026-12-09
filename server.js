@@ -606,9 +606,10 @@ async function soundcloudPlayableIds(ids) {
 
 // SoundCloud search without a yt-dlp process (#17): SoundCloud's api first, yt-dlp's scsearch only when that
 // fails. Resolves to the flat-search JSON yt-dlp would print ({ entries }).
-async function soundcloudFlatSearch(query, limit, priority, reason) {
+async function soundcloudFlatSearch(query, limit, priority, reason, keepUnplayable = false) {
   try {
     const entries = await searchSoundcloudApi(query, limit, {
+      keepUnplayable,
       fetch: (u) => fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 8000),
       clientId: () => soundcloudClientId(),
       resetClientId: () => { scClientIdCache = { id: '', at: 0 }; },
@@ -1790,8 +1791,29 @@ async function downloadTrackToDisk(trackUrl, trackId, platform, meta = {}, prior
 
 // priority 'normal' for the song that plays next (the app asks near the end of the current one, and it
 // should be ready in time), 'background' for guesses such as the top search result
+// Dig: SoundCloud songs it won't stream whole (DRM-only, Go+ previews), by id: true = play a YouTube upload
+const scNoStream = new Map();
+// The YouTube upload to play in place of a SoundCloud song SoundCloud won't stream whole ('' = play it from SoundCloud)
+async function scStreamless(cleanId, title, artist, duration) {
+  if (!/^\d+$/.test(cleanId || '') || !(title || artist)) return '';
+  let no = scNoStream.get(cleanId);
+  if (no === undefined) {
+    const ok = await soundcloudPlayableIds([cleanId]);
+    no = ok ? !ok.has(cleanId) : false;
+    if (ok) scNoStream.set(cleanId, no);
+  }
+  if (!no) return '';
+  const [yt] = await alternativeUploads('', title, artist, duration).catch(() => []);
+  return yt || '';
+}
+
 async function prefetchTrack(trackUrl, trackId, platform, meta = null, priority = 'background') {
   let cleanId = cleanTrackId(trackId);
+  if (platform === 'soundcloud' && meta && scNoStream.get(cleanId)) {
+    const yt = await scStreamless(cleanId, meta.title, meta.artist, meta.duration);
+    if (!yt) return; // never save a 30 s preview as the song
+    trackUrl = yt; platform = 'youtube';
+  }
   if (!cleanId && trackUrl && trackUrl.includes('v=')) {
     cleanId = cleanTrackId(trackUrl.split('v=')[1].split('&')[0]);
   }
@@ -2200,15 +2222,20 @@ async function handleSearch(req, res, query, platform = 'youtube', limit = 20) {
 
   try {
     const data = platform === 'soundcloud'
-      ? await soundcloudFlatSearch(query, limit, 'play', 'search')
+      ? await soundcloudFlatSearch(query, limit, 'play', 'search', true)
       : JSON.parse(await executeYtDlp(args, 25000, { priority: 'play', reason: 'search' }));
     let found = data.entries || [];
     if (platform === 'soundcloud') {
-      // songs SoundCloud only streams encrypted (DRM) can never play here: leave them out (#13).
-      // The phone build's search checked already and marks its results playable.
-      const unknown = found.filter((item) => item && item.playable !== true && /^\d+$/.test(String(item.id))).map((item) => String(item.id));
+      // Dig: songs SoundCloud only streams encrypted (DRM) or as a 30 s Go+ preview stay in the results
+      // (leaving them out hid most big-label songs); they play from a YouTube upload instead (scStreamless)
+      const unknown = found.filter((item) => item && item.playable === undefined && /^\d+$/.test(String(item.id))).map((item) => String(item.id));
       const ok = unknown.length ? await soundcloudPlayableIds(unknown) : null;
-      if (ok) found = found.filter((item) => !item || !unknown.includes(String(item.id)) || ok.has(String(item.id)));
+      for (const item of found) {
+        if (!item || !/^\d+$/.test(String(item.id))) continue;
+        const id = String(item.id);
+        if (item.playable === false || (ok && unknown.includes(id) && !ok.has(id))) scNoStream.set(id, true);
+        else if (item.playable === true || ok) scNoStream.set(id, false);
+      }
     }
     const entries = await Promise.all(found.map(async (item) => {
       let thumbnail = '';
@@ -2410,6 +2437,11 @@ async function handleStreamInfo(req, res, trackUrl, trackId, platform = 'youtube
     };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(data));
+  }
+
+  if (platform === 'soundcloud') {
+    const yt = await scStreamless(cleanId, title, artist, duration);
+    if (yt) { trackUrl = yt; platform = 'youtube'; }
   }
 
   const cacheKey = (cleanId || trackUrl || `${artist}_${title}`).toLowerCase();

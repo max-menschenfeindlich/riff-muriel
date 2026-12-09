@@ -38,6 +38,13 @@ test('SoundCloud search leaves out previews and DRM-only songs', async () => {
     clientId: async () => 'CID',
   });
   assert.deepEqual(out.map((t) => t.id), ['4']);
+  // Dig: the search page keeps them, marked unplayable (they play from YouTube)
+  const all = await searchSoundcloudApi('x', 10, {
+    keepUnplayable: true,
+    fetch: async () => respond({ collection: [hit(1, { policy: 'SNIP' }), hit(4, { media: { transcodings: [tc('hls')] } }), { kind: 'playlist', id: 5 }] }),
+    clientId: async () => 'CID',
+  });
+  assert.deepEqual(all.map((t) => [t.id, t.playable]), [['1', false], ['4', true]]);
 });
 
 test('SoundCloud search reads the client id again once when it is refused, and fails on errors', async () => {
