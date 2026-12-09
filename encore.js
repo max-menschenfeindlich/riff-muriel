@@ -59,7 +59,12 @@
   };
   const remember = (t) => {
     const k = keyOf(t);
-    if (k) db.tracks[k] = { t: t.title || '', a: t.artist || '', th: t.thumbnail || '', id: t.id || '', p: t.platform || 'youtube', u: t.url || '', d: Math.round(Number(t.duration) || 0) };
+    if (k) {
+      const prev = db.tracks[k];
+      db.tracks[k] = { t: t.title || '', a: t.artist || '', th: t.thumbnail || '', id: t.id || '', p: t.platform || 'youtube', u: t.url || '', d: Math.round(Number(t.duration) || 0) };
+      const al = t.album || (prev && prev.al); // Dig: the album, for the Collection's achievements
+      if (al) db.tracks[k].al = String(al).slice(0, 200);
+    }
     return k;
   };
   const bucket = (date) => {
@@ -246,6 +251,7 @@
         <div class="onrepeat-head">
           <h3 class="section-title">${Th('On repeat')}</h3>
           <div class="onrepeat-chips">${chips}</div>
+          <button type="button" class="onrepeat-encore onrepeat-collection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="6"/><path d="M8.5 13.9 7 22l5-3 5 3-1.5-8.1"/></svg>${Th('Collection')}</button>
           <button type="button" class="onrepeat-encore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 20V11M12 20V4M18 20v-6"/></svg>Wrapped</button>
         </div>
         ${top.length ? `<div class="onrepeat-list">${top.map((s, i) => `
@@ -260,7 +266,8 @@
         try { localStorage.setItem('muriel_onrepeat_period', homePeriod); } catch (e) {}
         renderHome();
       }));
-      box.querySelector('.onrepeat-encore').addEventListener('click', () => open(homePeriod === 'all' ? 'all' : homePeriod));
+      box.querySelector('.onrepeat-encore:not(.onrepeat-collection)').addEventListener('click', () => open(homePeriod === 'all' ? 'all' : homePeriod));
+      box.querySelector('.onrepeat-collection').addEventListener('click', () => window.MurielCollection && window.MurielCollection.open());
       box.querySelectorAll('.onrepeat-row').forEach((r) => r.addEventListener('click', () => {
         const list = top.map(toTrack);
         window.MurielCore.playTrack(list[+r.dataset.i], list, +r.dataset.i);

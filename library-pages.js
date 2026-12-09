@@ -228,7 +228,7 @@
     return n;
   }
   const artistGroupKey = (name) => fold(artistGroupName(name));
-  const mainArtist = (s) => String(s == null ? '' : s).split(ARTIST_SPLIT)[0].trim();
+  const mainArtist = (s) => { const all = String(s == null ? '' : s).trim(); return all.split(ARTIST_SPLIT)[0].trim() || all; }; // "X" is a name, not a separator
   // the same song uploaded twice (two videos, two channels) is one song
   const songGroupKey = (title, artist) => `${artistGroupKey(mainArtist(artist))}::${fold(title)}`;
 
@@ -374,7 +374,35 @@
     return out;
   }
 
+  // ---------- Dig: album achievements (the Collection) ----------
+  // Minutes listened per album turn its cover silver, gold, then multicolour.
+  const ALBUM_TIERS = [{ id: 'silver', min: 500 }, { id: 'gold', min: 1000 }, { id: 'rainbow', min: 10000 }];
+  const albumKey = (title, artist) => `${fold(String(title || '').replace(/\s*[([](?:deluxe|remaster(?:ed)?|expanded|bonus)[^)\]]*[)\]]\s*$/i, ''))}|${artistGroupKey(mainArtist(artist))}`;
+  function albumTier(minutes) {
+    let tier = null;
+    for (const t of ALBUM_TIERS) if (minutes >= t.min) tier = t.id;
+    const next = ALBUM_TIERS.find((t) => minutes < t.min) || null;
+    const prevMin = tier ? ALBUM_TIERS.find((t) => t.id === tier).min : 0;
+    return { tier, next: next && next.id, nextMin: next ? next.min : null, progress: next ? Math.max(0, Math.min(1, (minutes - prevMin) / (next.min - prevMin))) : 1 };
+  }
+  // songs: [{ secs, album, artist, cover }] (album from the song, or '' when unknown) -> albums, most listened first
+  function albumAchievements(songs) {
+    const by = new Map();
+    for (const s of list(songs)) {
+      if (!s || !s.album || !(s.secs > 0)) continue;
+      const k = albumKey(s.album, s.artist);
+      if (!k.split('|')[0] || !k.split('|')[1]) continue;
+      const a = by.get(k) || { key: k, title: String(s.album).trim(), artist: artistGroupName(mainArtist(s.artist)), cover: '', secs: 0, best: 0 };
+      a.secs += s.secs;
+      if (s.cover && s.secs > a.best) { a.best = s.secs; a.cover = s.cover; } // the most played song's picture
+      by.set(k, a);
+    }
+    return [...by.values()].map(({ best, ...a }) => { const minutes = Math.floor(a.secs / 60); return { ...a, minutes, ...albumTier(minutes) }; })
+      .sort((x, y) => y.secs - x.secs);
+  }
+
   const api = {
+    ALBUM_TIERS, albumKey, albumTier, albumAchievements,
     parseSpotifyCsv,
     pickReleases,
     listenEntry, isListed, toggleListen,

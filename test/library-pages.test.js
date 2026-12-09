@@ -207,3 +207,24 @@ test('Dig: Spotify CSV files', () => {
   assert.deepEqual(b.playlists, [{ name: 'Chill', tracks: [{ title: 'Song B', artist: 'Y', album: 'Z', duration: 120 }] }]);
   assert.deepEqual(L.parseSpotifyCsv('just,some\nwords,here', 'x.csv'), { likes: [], playlists: [] });
 });
+
+test('Dig: album achievements', () => {
+  assert.deepEqual(L.albumTier(0), { tier: null, next: 'silver', nextMin: 500, progress: 0 });
+  assert.equal(L.albumTier(499).tier, null);
+  assert.equal(L.albumTier(500).tier, 'silver');
+  assert.equal(L.albumTier(750).progress, 0.5); // halfway from silver to gold
+  assert.equal(L.albumTier(1000).tier, 'gold');
+  assert.equal(L.albumTier(10000).tier, 'rainbow');
+  assert.equal(L.albumTier(20000).next, null);
+  const list = L.albumAchievements([
+    { album: 'QALF', artist: 'Damso', secs: 400 * 60, cover: 'a.jpg' },
+    { album: 'QALF (Deluxe Edition)', artist: 'Damso - Topic', secs: 200 * 60, cover: 'b.jpg' }, // the same album
+    { album: 'Other', artist: 'X', secs: 30 * 60 },
+    { album: '', artist: 'X', secs: 9999 }, // no album: not counted
+  ]);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].title, 'QALF');
+  assert.equal(list[0].minutes, 600);
+  assert.equal(list[0].tier, 'silver');
+  assert.equal(list[0].cover, 'a.jpg');
+});

@@ -7578,7 +7578,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!track) return;
     cd3d.setTrack({ title: track.title || '', number: Math.max(1, (state.queueIndex || 0) + 1) });
     const url = getTrackThumbUrl(track);
-    const key = `${track.album || track.title}|${track.artist}|${url}`;
+    const key = `${track.album || track.title}|${track.artist}|${url}|${(window.MurielCollection && window.MurielCollection.tierOfTrack(track)) || ''}`;
     if (key === cd3dKey) return; // same album and cover: the CD stays in, no eject
     cd3dKey = key;
     // WebGL can only read a picture it is allowed to: fetched as bytes (the phone's fetch has no CORS) it always is
@@ -7587,6 +7587,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       const { buf, mime } = await fetchCoverArtBytes(url);
       cover = URL.createObjectURL(new Blob([buf], { type: mime }));
     } catch (e) {}
+    // Dig Collection: an album that earned its silver, gold or multicolour cover shows it on the CD too
+    const C = window.MurielCollection;
+    const tier = C && C.tierOfTrack(track);
+    if (tier) { const raw = cover; cover = await C.tint(raw, tier); if (raw !== cover && raw.startsWith('blob:')) URL.revokeObjectURL(raw); }
     if (key !== cd3dKey || !cd3d) { if (cover.startsWith('blob:')) URL.revokeObjectURL(cover); return; }
     if (cd3dUrl) URL.revokeObjectURL(cd3dUrl);
     cd3dUrl = cover.startsWith('blob:') ? cover : '';
