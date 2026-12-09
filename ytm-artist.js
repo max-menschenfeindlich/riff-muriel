@@ -120,6 +120,18 @@ function parseArtistPage(json, id) {
     const browse = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
     return browse && /^MPRE/.test(browse.browseId || '');
   }).map((r) => runsText(r.title)).filter(Boolean);
+  // Dig: the same cards as albums to open (YouTube Music has what iTunes lacks: mixtapes, archive uploads)
+  const albums = cards.filter((r) => {
+    const browse = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
+    return browse && /^MPRE/.test(browse.browseId || '');
+  }).map((r) => ({
+    id: r.navigationEndpoint.browseEndpoint.browseId,
+    title: runsText(r.title),
+    artist: name,
+    year: (runsText(r.subtitle).match(/\b(?:19|20)\d{2}\b/) || [''])[0],
+    cover: lastThumb(r.thumbnailRenderer).replace(/=w\d+-h\d+[^&]*$/, '=w544-h544'),
+    source: 'ytm',
+  })).filter((a) => a.title);
   // the "Songs" shelf shows five (the "Videos" one a few, where there are no songs); its title links to the
   // playlist with all of them and their lengths
   const shelf = findAll(json.contents, 'musicShelfRenderer')[0];
@@ -148,8 +160,45 @@ function parseArtistPage(json, id) {
     songs,
     videos,
     releases,
+    albums,
     playlist,
   };
+}
+
+// Dig: the album (MPRE…) a song is on, from a 'next' answer (the song's own queue row) or a song search (the row
+// with the same title): its album link sits in the row's runs
+const albumLink = (node) => findAll(node, 'browseId').find((b) => /^MPRE/.test(String(b))) || '';
+function findSongAlbum(json, videoId, title) {
+  const queue = findAll(json, 'playlistPanelVideoRenderer').find((r) => r.videoId === videoId);
+  if (queue) return albumLink(queue.longBylineText);
+  const rows = findAll(json && json.contents, 'musicResponsiveListItemRenderer');
+  const want = titleKey(title);
+  const col0 = (r) => runsText(r.flexColumns && r.flexColumns[0] && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text);
+  const row = rows.find((r) => r.playlistItemData && r.playlistItemData.videoId === videoId)
+    || rows.find((r) => want && titleKey(col0(r)) === want);
+  return row ? albumLink(row.flexColumns) : '';
+}
+
+// Dig: a YouTube Music album page: { album: { id, title, artist, year, cover }, tracks } (null when it isn't one)
+function parseAlbumPage(json, id) {
+  const h = findAll(json, 'musicResponsiveHeaderRenderer')[0] || findAll(json, 'musicDetailHeaderRenderer')[0];
+  const title = h && runsText(h.title);
+  if (!title) return null;
+  const by = artistRuns((h.straplineTextOne && h.straplineTextOne.runs) || (h.subtitle && h.subtitle.runs))[0];
+  const artist = (by && by.name) || runsText(h.straplineTextOne) || '';
+  const thumbs = findAll(h.thumbnail, 'thumbnails')[0] || [];
+  const cover = (thumbs.length ? thumbs[thumbs.length - 1].url : '').replace(/=w\d+-h\d+[^&]*$/, '=w544-h544');
+  const year = (runsText(h.subtitle).match(/\b(?:19|20)\d{2}\b/) || [''])[0];
+  const tracks = parseSongRows(json).map((t, i) => ({
+    ...t,
+    artist: t.artist === 'Unknown Artist' ? (artist || t.artist) : t.artist,
+    artistId: t.artistId || (by && by.id),
+    thumbnail: cover || t.thumbnail,
+    album: title,
+    no: i + 1,
+  }));
+  if (!tracks.length) return null;
+  return { album: { id, title, artist, year, cover, source: 'ytm', trackCount: tracks.length }, tracks };
 }
 
 // a search with the "Artists" filter: [{ id, name, subtitle, thumbnail }]
@@ -185,4 +234,4 @@ function sharedTitles(a, b) {
   return new Set((b || []).map(titleKey).filter((k) => have.has(k))).size;
 }
 
-module.exports = { CHANNEL_ID, VIDEO_ID, channelId, nameKey, artistRuns, explicitBadge, parseSongRows, parseArtistPage, parseArtistResults, parseWatchArtists, pickArtist, sharedTitles };
+module.exports = { findSongAlbum, parseAlbumPage, CHANNEL_ID, VIDEO_ID, channelId, nameKey, artistRuns, explicitBadge, parseSongRows, parseArtistPage, parseArtistResults, parseWatchArtists, pickArtist, sharedTitles };

@@ -2626,7 +2626,8 @@ async function lookupYtmArtist(id, cleanName, cacheKey) {
     fansText: page.fansText || '',
     isVerified: page.isVerified,
     tracks,
-    releases: page.releases
+    releases: page.releases,
+    albums: page.albums || []
   };
   artistCache.set(cacheKey, result);
   trimCache(artistCache, 100);
@@ -2641,7 +2642,9 @@ async function handleArtistMatches(req, res, parsedUrl) {
   if (!artists && name) {
     try {
       const found = ytmArtist.parseArtistResults(await ytmRequest('search', { query: name, params: YTM_ARTISTS_PARAMS }, 5000));
-      artists = found.filter((a) => ytmArtist.nameKey(a.name) === ytmArtist.nameKey(name)).slice(0, 8);
+      // Dig: and the artist's other channels ("SpaceGhostPurrp Archive" on SpaceGhostPurrp's page)
+      const group = libraryPages.artistGroupKey(name);
+      artists = found.filter((a) => ytmArtist.nameKey(a.name) === ytmArtist.nameKey(name) || (group && libraryPages.artistGroupKey(a.name) === group)).slice(0, 8);
       setAlbumCache(cacheKey, artists);
     } catch (e) {}
   }
@@ -5572,6 +5575,11 @@ async function handleArtistAlbums(req, res, parsedUrl) {
       }
     }
     albums.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    // Dig: YouTube Music's albums of the page that iTunes doesn't have (mixtapes, uploads), after iTunes's
+    for (const a of (page && page.albums) || []) {
+      const k = normalize(a.title.replace(/\(.*?\)|\[.*?\]/g, ''));
+      if (!seen.has(k)) { seen.add(k); albums.push(a); }
+    }
     const responseData = { success: true, albums };
     setAlbumCache(cacheKey, responseData);
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -5654,10 +5662,47 @@ async function findItunesAlbum(title, artist) {
   return hit ? lookupItunesAlbum(String(hit.collectionId)) : null;
 }
 
+// Dig: a YouTube Music album (MPRE…), its songs ready to play
+async function lookupYtmAlbum(id) {
+  const cacheKey = `ytm-album:${id}`;
+  const cached = getAlbumCache(cacheKey);
+  if (cached) return cached;
+  const found = ytmArtist.parseAlbumPage(await ytmRequest('browse', { browseId: id }, 6000), id);
+  if (found) setAlbumCache(cacheKey, found);
+  return found;
+}
+async function handleYtmAlbum(res, id) {
+  const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  if (!/^MPRE[\w-]+$/.test(id)) return send(400, { success: false, error: 'Invalid album id' });
+  try {
+    const found = await lookupYtmAlbum(id);
+    return found ? send(200, { success: true, ...found }) : send(404, { success: false, error: 'Album not found' });
+  } catch (e) {
+    return send(502, { success: false, error: 'Album service unavailable' });
+  }
+}
+// Dig: the YouTube Music album a song is on: its video's queue row first, else a song search for its title
+async function handleSongAlbum(req, res, parsedUrl) {
+  const v = String(parsedUrl.query.v || '');
+  const title = String(parsedUrl.query.title || '').trim();
+  const artist = String(parsedUrl.query.artist || '').trim();
+  const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  let albumId = '';
+  try {
+    if (ytmArtist.VIDEO_ID.test(v)) albumId = ytmArtist.findSongAlbum(await ytmRequest('next', { videoId: v, isAudioOnly: true }, 5000), v, title);
+    if (!albumId && title) albumId = ytmArtist.findSongAlbum(await ytmSearchRequest(`${title} ${artist}`.trim()), v, title);
+    const found = albumId ? await lookupYtmAlbum(albumId) : null;
+    return found ? send(200, { success: true, ...found }) : send(404, { success: false, error: 'Album not found' });
+  } catch (e) {
+    return send(502, { success: false, error: 'Album service unavailable' });
+  }
+}
+
 async function handleAlbumTracks(req, res, parsedUrl) {
   const id = (parsedUrl.query.id || '').trim();
   const title = (parsedUrl.query.title || '').trim();
   const artist = (parsedUrl.query.artist || '').trim();
+  if (parsedUrl.query.source === 'ytm') return handleYtmAlbum(res, id);
   const source = parsedUrl.query.source === 'deezer' ? 'deezer' : 'itunes';
   if ((id && !/^\d+$/.test(id)) || (!id && !title)) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -6459,6 +6504,10 @@ const server = http.createServer(guardHandler(async (req, res) => {
 
   if (parsedUrl.pathname === '/api/albums/search') {
     return handleAlbumSearch(req, res, parsedUrl);
+  }
+
+  if (parsedUrl.pathname === '/api/song-album') {
+    return handleSongAlbum(req, res, parsedUrl);
   }
 
   if (parsedUrl.pathname === '/api/artist-albums') {

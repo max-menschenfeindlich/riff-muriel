@@ -421,7 +421,7 @@
     parseSpotifyCsv,
     pickReleases,
     listenEntry, isListed, toggleListen,
-    artistGroupName, artistGroupKey, songGroupKey, pickTrackAlbum,
+    artistGroupName, artistGroupKey, mainArtist, songGroupKey, pickTrackAlbum,
     nameKey, sameAlbum, isAlbumSaved, albumEntry, toggleSavedAlbum,
     followMatches, isArtistFollowed, toggleFollowArtist, refreshFollowed,
     localDay, planMixes, cleanFeedback, isMixRated, rateMix, feedbackAvoid,

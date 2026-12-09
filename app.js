@@ -7803,6 +7803,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!album || !album.id) return;
     const runId = ++currentAlbumRunId;
     const isMix = album.type === 'Daily Mix';
+    // Dig: a YouTube Music album's songs are videos already: they play as they are, like a mix's
+    const direct = isMix || album.source === 'ytm';
     const kind = album.type || 'Album';
 
     state.previousView = state.currentView;
@@ -7876,7 +7878,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     try {
-      let tracks = isMix && Array.isArray(album.tracks) && album.tracks.length ? album.tracks : null;
+      let tracks = direct && Array.isArray(album.tracks) && album.tracks.length ? album.tracks : null;
       let albumArtist = album.artist || '';
       let albumYear = album.year || '';
       if (!tracks) {
@@ -7917,7 +7919,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!album.trackCount) album.trackCount = tracks.length;
 
       // a mix's songs play as they are; an album's are found on YouTube (playAlbumFrom)
-      const items = tracks.map((t, idx) => (isMix ? { ...t, albumArtist } : {
+      const items = tracks.map((t, idx) => (direct ? { ...t, albumArtist } : {
         id: `${album.id}_${t.disc || 1}_${t.no || (idx + 1)}`,
         title: t.title,
         artist: t.artist || albumArtist,
@@ -7931,8 +7933,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         disc: t.disc || 1,
         ...(t.isExplicit ? { isExplicit: true } : {})
       }));
-      const playFrom = (idx) => (isMix ? playTrack(items[idx], items, idx, 'album') : playAlbumFrom(album, tracks, idx));
-      setupAlbumDownload(album, items, isMix ? items : tracks, isMix);
+      const playFrom = (idx) => (direct ? playTrack(items[idx], items, idx, 'album') : playAlbumFrom(album, tracks, idx));
+      setupAlbumDownload(album, items, direct ? items : tracks, direct);
 
       const playAlbumBtn = document.getElementById('btn-play-album');
       if (playAlbumBtn) {
@@ -7944,7 +7946,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         listEl.innerHTML = '';
         const currentCanonicalId = state.currentTrack ? getTrackCanonicalId(state.currentTrack) : '';
         items.forEach((trackItem, idx) => {
-          const row = createTrackRow(trackItem, idx, currentCanonicalId, 'album', isMix ? items : tracks, listEl);
+          const row = createTrackRow(trackItem, idx, currentCanonicalId, 'album', direct ? items : tracks, listEl);
           row.addEventListener('click', (e) => {
             if (e.target.closest('.track-row-actions')) return;
             if (e.target.classList.contains('track-row-artist')) {
@@ -8297,10 +8299,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       ${track.platform === 'local' ? `
       <button class="btn-icon-pill btn-row-remove-local delete-btn" title="Remove from library">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-      </button>` : `
-      <button class="btn-icon-pill btn-row-more" title="download & options">
+      </button>` : ''}
+      <button class="btn-icon-pill btn-row-more" title="${track.platform === 'local' ? 'More options' : 'download & options'}">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle><circle cx="5" cy="12" r="2"></circle></svg>
-      </button>`}
+      </button>
       ${context === 'playlist' ? `
         <button class="btn-icon-pill btn-row-remove-playlist delete-btn" title="remove from playlist">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -8386,8 +8388,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (btnMore) {
           btnMore.addEventListener('click', (e) => {
             e.stopPropagation();
-            // phones have no right-click: "..." opens the song's menu there (Download is one of its items)
-            if (isPhoneApp) {
+            // phones have no right-click: "..." opens the song's menu there (Download is one of its items);
+            // a file of yours has nothing to download, so its "..." is the menu everywhere
+            if (isPhoneApp || track.platform === 'local') {
               const r = btnMore.getBoundingClientRect();
               openTrackContextMenu(r.right, r.bottom, track, context, row);
               return;
@@ -8536,7 +8539,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     closeTrackContextMenu();
     const isFav = state.favorites.some(f => isSameSong(f, track));
     const items = [
-      { label: 'Play', run: () => row.click() },
+      { label: 'Play', run: () => (row ? row.click() : playTrack(track)) }, // no row: the playing song's own ⋯
       { label: 'Play next', run: () => {
         if (!state.queue.length || state.queueIndex < 0) { playTrack(track); return; }
         // in place: the queue stays the same array, so shuffle's "already heard" list and a My Wave top-up
@@ -8565,7 +8568,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       { label: isFav ? 'Remove from favorites' : 'Add to favorites', run: () => {
         toggleFavoriteTrack(track);
         const on = state.favorites.some(f => isSameSong(f, track));
-        const svg = row.querySelector('.btn-row-fav svg');
+        const svg = row && row.querySelector('.btn-row-fav svg');
         if (svg) svg.setAttribute('fill', on ? 'currentColor' : 'none');
       } }
     ];
@@ -8579,6 +8582,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       items.push({ label: 'Download…', run: () => openDownloadModal(track) });
     }
     items.push({ label: 'Save cover art', run: () => saveTrackCoverArt(track) });
+    const remLocal = row && row.querySelector('.btn-row-remove-local');
+    if (remLocal) items.push({ label: 'Remove from library', run: () => remLocal.click() });
     if (context === 'playlist') {
       items.push({ label: 'Remove from playlist', danger: true, run: () => removeTrackFromCurrentPlaylist(track) });
     }
@@ -8868,7 +8873,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // opened by name, the page can't tell which namesake it shows: offer them once there are two
     if (!others.length || (!shown.length && others.length < 2)) return;
     const title = document.getElementById('artist-matches-title');
-    if (title) I18N.text(title, shown.length ? 'Other artists named {0}' : 'Artists named {0}', name);
+    // Dig: the list also has the artist's other channels ("X Archive"); then it isn't only namesakes
+    const alt = others.some(m => Lib.artistGroupKey(m.name) === Lib.artistGroupKey(name) && m.name.trim().toLowerCase() !== String(name).trim().toLowerCase());
+    if (title) I18N.text(title, alt ? 'Also by {0}' : (shown.length ? 'Other artists named {0}' : 'Artists named {0}'), name);
     row.innerHTML = others.map(m => `
       <button class="fy-artist" type="button" title="${escapeHtml(m.subtitle || m.name)}">
         <img src="${escapeHtml(m.thumbnail || '')}" alt="" loading="lazy" decoding="async">
@@ -8906,8 +8913,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (bySong === null && albums === null) { showToast(Tm("Couldn't reach the album service"), 'error'); return; }
       album = Lib.pickTrackAlbum(bySong || [], track);
     }
+    if (!album) {
+      // Dig: YouTube Music knows albums iTunes doesn't (mixtapes, archive uploads): the album of this very video
+      try {
+        const q = new URLSearchParams({ v: trackVideoId(track), title: track.title || '', artist });
+        const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/song-album?${q}`);
+        const data = await res.json();
+        if (data && data.success && data.album) album = { ...data.album, tracks: data.tracks };
+      } catch (e) {}
+    }
     if (!album) { showToast(Tm("Couldn't find this song's album"), 'info'); return; }
     openAlbum(album);
+  }
+
+  // Dig: the artist's songs you have (favorites, playlists, history, any of their channels: "X Archive" is X)
+  // join the page's, so a song played from an archive upload is on the artist's page too
+  function withOwnArtistTracks(tracks, ...names) {
+    const keys = new Set(names.map((n) => Lib.artistGroupKey(n)).filter(Boolean));
+    if (!keys.size) return tracks;
+    const out = [...tracks];
+    const pool = [...state.favorites, ...(state.playlists || []).flatMap((p) => (p && p.tracks) || []), ...state.history];
+    for (const t of pool) {
+      if (!t || !t.title || !keys.has(Lib.artistGroupKey(Lib.mainArtist(t.artist)))) continue;
+      if (!out.some((o) => isSameSong(o, t))) out.push(t);
+    }
+    return out;
   }
 
   function openTrackArtist(track) {
@@ -9109,6 +9139,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!data.success || !data.artist) throw new Error('Artist not found');
 
       const artist = data.artist;
+      artist.tracks = withOwnArtistTracks(artist.tracks || [], artist.name || cleanName, cleanName);
       state.currentArtistData = artist;
       if (el.artistProfileName) el.artistProfileName.textContent = artist.name;
       showArtistMatches(matches, artist, cleanName, run);
@@ -9145,7 +9176,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       showArtistMatches(matches, null, cleanName, run);
       setArtistHero('', '', run);
       if (!bioFromCache) setArtistBio('');
-      if (el.artistTracksList) el.artistTracksList.innerHTML = '<div class="empty-hint" data-i18n>No tracks found for this artist.</div>';
+      const own = withOwnArtistTracks([], cleanName);
+      if (own.length) { state.currentArtistData = { name: cleanName, tracks: own }; renderArtistTracks(); }
+      else if (el.artistTracksList) el.artistTracksList.innerHTML = '<div class="empty-hint" data-i18n>No tracks found for this artist.</div>';
     }
   }
 
@@ -15358,6 +15391,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // Dig: the home page's shortcuts to what lives in menus (Collection, Wrapped, Listenlist, Spotify import, Friends)
+  const digShortcuts = document.getElementById('dig-shortcuts');
+  if (digShortcuts) digShortcuts.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-go]');
+    if (!b) return;
+    const go = b.dataset.go;
+    if (go === 'collection' && window.MurielCollection) window.MurielCollection.open();
+    else if (go === 'wrapped' && window.MurielEncore) window.MurielEncore.open('month');
+    else if (go === 'listenlist') switchView('listenlist');
+    else if (go === 'spotify') { openSpotifyImportModal(); setSpotifyImportMode('file'); }
+    else if (go === 'friends') { switchView('settings'); if (window.showSettingsCategory) window.showSettingsCategory('friends'); }
+  });
+
   function openSpotifyImportModal() {
     if (!spotifyModal) return;
     if (spLoginPollTimer) { clearInterval(spLoginPollTimer); spLoginPollTimer = null; }
@@ -16993,15 +17039,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  if (el.btnPlaybarMore) {
-    el.btnPlaybarMore.addEventListener('click', () => {
-      if (state.currentTrack) {
-        openDownloadModal(state.currentTrack);
-      } else {
-        showToast(Tm('No track currently playing'), 'info');
-      }
-    });
+  // Dig: the playing song's ⋯ opens its menu (Download is one of its items), here and in Now playing
+  function openCurrentTrackMenu(btn) {
+    if (!state.currentTrack) { showToast(Tm('No track currently playing'), 'info'); return; }
+    const r = btn.getBoundingClientRect();
+    openTrackContextMenu(r.right, r.bottom, state.currentTrack, state.currentTrackContext || 'nowplaying', null);
   }
+  if (el.btnPlaybarMore) el.btnPlaybarMore.addEventListener('click', (e) => { e.stopPropagation(); openCurrentTrackMenu(el.btnPlaybarMore); });
+  const btnNpMore = document.getElementById('btn-np-more');
+  if (btnNpMore) btnNpMore.addEventListener('click', (e) => { e.stopPropagation(); openCurrentTrackMenu(btnNpMore); });
 
   function parseTimeInputToSeconds(str) {
     if (!str || typeof str !== 'string') return null;
