@@ -188,3 +188,22 @@ test('Dig: release notifications', () => {
   assert.deepEqual(r.fresh.map((a) => a.id), ['3', '2']);
   assert.deepEqual(r.soon.map((a) => a.id), ['4']);
 });
+
+test('Dig: Spotify CSV files', () => {
+  // Exportify: one playlist per file, artists separated by commas, duration in ms
+  const exp = 'Track URI,Track Name,Artist URI(s),Artist Name(s),Album Name,Duration (ms)\n' +
+    'spotify:track:1,"Bonjour, toi",spotify:artist:a,"SPG,Ninho",QALF,215000\n' +
+    'spotify:track:2,Autre,spotify:artist:b,Damso,"Ipséité",180000\n';
+  const a = L.parseSpotifyCsv(exp, 'road_trip.csv');
+  assert.equal(a.playlists.length, 1);
+  assert.equal(a.playlists[0].name, 'road trip');
+  assert.deepEqual(a.playlists[0].tracks[0], { title: 'Bonjour, toi', artist: 'SPG', album: 'QALF', duration: 215 });
+  // liked songs by file name
+  assert.equal(L.parseSpotifyCsv(exp, 'Liked_Songs.csv').likes.length, 2);
+  // a whole library in one file, with a playlist column, ";" separators and mm:ss
+  const lib = '\uFEFFPlaylist;Title;Artists;Album;Length\r\nLiked Songs;Song A;X;;3:05\r\nChill;Song B;Y;Z;2:00\r\nChill;;nobody;;\r\n';
+  const b = L.parseSpotifyCsv(lib, 'library.csv');
+  assert.deepEqual(b.likes, [{ title: 'Song A', artist: 'X', duration: 185 }]);
+  assert.deepEqual(b.playlists, [{ name: 'Chill', tracks: [{ title: 'Song B', artist: 'Y', album: 'Z', duration: 120 }] }]);
+  assert.deepEqual(L.parseSpotifyCsv('just,some\nwords,here', 'x.csv'), { likes: [], playlists: [] });
+});

@@ -916,6 +916,15 @@
             <div class="setting-item">
               <div class="setting-item-top" style="align-items: center;">
                 <div style="display: flex; flex-direction: column; gap: 2px;">
+                  <span class="setting-name" data-i18n>3D CD player</span>
+                  <span style="font-size: calc(12px * var(--font-scale, 1)); color: var(--md-sys-color-outline);" data-i18n>In Now playing, the song's cover goes on a CD that spins in a 3D player</span>
+                </div>
+                <button type="button" class="effect-switch-btn" id="btn-cd3d"><span class="thumb"></span></button>
+              </div>
+            </div>
+            <div class="setting-item">
+              <div class="setting-item-top" style="align-items: center;">
+                <div style="display: flex; flex-direction: column; gap: 2px;">
                   <span class="setting-name">Show Artists tab</span>
                   <span style="font-size: calc(12px * var(--font-scale, 1)); color: var(--md-sys-color-outline);">The artists you follow, in their own tab</span>
                 </div>
@@ -2742,10 +2751,10 @@
         </div>
       </div>
       <div class="sp-pane hidden" data-mode="file">
-        <div style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); margin-bottom: 12px; line-height: 1.4;">Spotify → Account → Privacy → Download your data. When the archive arrives, pick Playlist1.json and YourLibrary.json here. No login needed.</div>
+        <div style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); margin-bottom: 12px; line-height: 1.4;">Spotify → Account → Privacy → Download your data. When the archive arrives, pick Playlist1.json and YourLibrary.json here. No login needed.<br>Faster: export your liked songs and playlists as a CSV file (Exportify, FreeYourMusic…) and pick it here.</div>
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
           <button type="button" class="btn-outline-pill" id="btn-sp-pick-files">Choose files</button>
-          <input type="file" id="sp-file-input" accept=".json,application/json" multiple style="display: none;">
+          <input type="file" id="sp-file-input" accept=".json,application/json,.csv,text/csv" multiple style="display: none;">
           <span id="sp-file-info" style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-outline);">No files selected</span>
         </div>
         <div style="display: flex; gap: 16px; margin-bottom: 12px;">

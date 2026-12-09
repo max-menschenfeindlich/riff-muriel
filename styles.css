@@ -9169,3 +9169,6 @@ body.mini #btn-playbar-radio { display: none !important; }
 .notif-row { margin-bottom: 10px; }
 #nav-listenlist.nav-collapsed { max-height: 0; opacity: 0; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; pointer-events: none; }
 html.is-mobile #nav-listenlist.nav-collapsed { display: none !important; }
+/* Dig: the 3D CD player takes the cover's place in Now playing */
+#cd3d-box { width: 100%; aspect-ratio: 1 / 1; max-height: 46vh; }
+body.cd3d-on #cover-container { display: none !important; }

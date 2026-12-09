@@ -7555,6 +7555,88 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     renderAlbumCards(grid, albums, (a) => [a.type && a.type !== 'Album' ? a.type : '', a.artist, a.year].filter(Boolean).join(' · '));
   }
+  // ---- Dig: the 3D CD player (the "Platine CD 3D" component, assets/cd3d) in place of the Now playing cover ----
+  // Off by default; its 1.3 MB script (three.js) loads only once it is switched on.
+  const CD3D_KEY = 'dig_cd3d';
+  const btnCd3d = document.getElementById('btn-cd3d');
+  let cd3d = null, cd3dLoading = null, cd3dBox = null, cd3dKey = '', cd3dUrl = '';
+  function loadCd3d() {
+    if (window.CDPlayer3D) return Promise.resolve();
+    if (!cd3dLoading) cd3dLoading = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'assets/cd3d/cd3d.bundle.js';
+      sc.onload = resolve;
+      sc.onerror = () => { cd3dLoading = null; reject(new Error('cd3d')); };
+      document.head.appendChild(sc);
+    });
+    return cd3dLoading;
+  }
+  async function syncCd3d() {
+    const track = state.currentTrack;
+    if (!cd3d) return;
+    cd3d.setPlaying(!!(track && state.isPlaying));
+    if (!track) return;
+    cd3d.setTrack({ title: track.title || '', number: Math.max(1, (state.queueIndex || 0) + 1) });
+    const url = getTrackThumbUrl(track);
+    const key = `${track.album || track.title}|${track.artist}|${url}`;
+    if (key === cd3dKey) return; // same album and cover: the CD stays in, no eject
+    cd3dKey = key;
+    // WebGL can only read a picture it is allowed to: fetched as bytes (the phone's fetch has no CORS) it always is
+    let cover = url;
+    try {
+      const { buf, mime } = await fetchCoverArtBytes(url);
+      cover = URL.createObjectURL(new Blob([buf], { type: mime }));
+    } catch (e) {}
+    if (key !== cd3dKey || !cd3d) { if (cover.startsWith('blob:')) URL.revokeObjectURL(cover); return; }
+    if (cd3dUrl) URL.revokeObjectURL(cd3dUrl);
+    cd3dUrl = cover.startsWith('blob:') ? cover : '';
+    cd3d.setAlbum({ cover, title: track.album || track.title || '', artist: track.artist || '' });
+  }
+  async function applyCd3d() {
+    const on = localStorage.getItem(CD3D_KEY) === '1';
+    if (btnCd3d) btnCd3d.classList.toggle('active', on);
+    document.body.classList.toggle('cd3d-on', on && !!cd3d);
+    if (!on) {
+      if (cd3d) { try { cd3d.dispose(); } catch (e) {} cd3d = null; }
+      if (cd3dBox) { cd3dBox.remove(); cd3dBox = null; }
+      if (cd3dUrl) { URL.revokeObjectURL(cd3dUrl); cd3dUrl = ''; }
+      cd3dKey = '';
+      return;
+    }
+    if (cd3d) return;
+    try { await loadCd3d(); } catch (e) { showToast(Tm("Couldn't load the 3D player"), 'error'); return; }
+    const box = document.getElementById('right-panel-artwork-box');
+    if (cd3d || !box || localStorage.getItem(CD3D_KEY) !== '1') return;
+    cd3dBox = document.createElement('div');
+    cd3dBox.id = 'cd3d-box';
+    box.prepend(cd3dBox);
+    try {
+      cd3d = new window.CDPlayer3D(cd3dBox, { zoom: false, layout: 'stack' }); // the panel is narrow: case in front of the player
+    } catch (e) { // no WebGL here
+      cd3dBox.remove(); cd3dBox = null;
+      localStorage.setItem(CD3D_KEY, '0');
+      if (btnCd3d) btnCd3d.classList.remove('active');
+      showToast(Tm("This device can't show the 3D player"), 'error');
+      return;
+    }
+    // the player's own buttons and its disc drive the music
+    cd3d.addEventListener('action', (e) => {
+      if (e.detail === 'next') playNext();
+      else if (e.detail === 'prev') playPrev();
+      else togglePlayPause();
+    });
+    document.body.classList.add('cd3d-on');
+    syncCd3d();
+  }
+  if (btnCd3d) btnCd3d.addEventListener('click', () => {
+    localStorage.setItem(CD3D_KEY, localStorage.getItem(CD3D_KEY) === '1' ? '0' : '1');
+    applyCd3d();
+  });
+  window.addEventListener('muriel:track', () => { if (cd3d) setTimeout(syncCd3d, 0); });
+  if (el.nativeAudio) ['playing', 'pause', 'ended'].forEach((ev) => el.nativeAudio.addEventListener(ev, () => { if (cd3d) cd3d.setPlaying(!!state.isPlaying); }));
+  setInterval(() => { if (cd3d && !document.hidden) cd3d.setPlaying(!!(state.currentTrack && state.isPlaying)); }, 1500); // other players (YouTube embed) have no audio element
+  if (localStorage.getItem(CD3D_KEY) === '1') setTimeout(applyCd3d, 1200);
+
   // the Albums tab and the heart only show when Settings > Tracks > Show Albums tab is on
   const btnShowAlbums = document.getElementById('btn-show-albums');
   function applyShowAlbums() {
@@ -15194,6 +15276,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         names.push(file.name);
         try {
           const text = await file.text();
+          // Dig: a CSV from an export site or extension (liked songs and playlists)
+          if (/\.csv$/i.test(file.name) || /^\uFEFF?[^{[\n]*,[^\n]*\n/.test(text.slice(0, 2000)) && !/^\s*[{[]/.test(text)) {
+            const got = Lib.parseSpotifyCsv(text, file.name);
+            parsedSpotifyExport.likes.push(...got.likes);
+            parsedSpotifyExport.playlists.push(...got.playlists);
+            continue;
+          }
           const json = JSON.parse(text);
           const rawTracks = Array.isArray(json?.tracks) ? json.tracks : (Array.isArray(json) ? json : null);
           if (rawTracks) {

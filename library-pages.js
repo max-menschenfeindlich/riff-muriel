@@ -309,7 +309,73 @@
     return { fresh, soon };
   }
 
+  // ---------- Dig: Spotify CSV exports (Exportify, FreeYourMusic, TuneMyMusic, browser extensions...) ----------
+  // One row per song; the columns are found by their names. A "playlist" column splits the file into playlists
+  // (rows of "Liked Songs" go to the likes); without one, the whole file is one playlist named after the file,
+  // or the likes when the file name says so.
+  function csvRows(text) {
+    const rows = [];
+    let row = [], cell = '', q = false;
+    const t = String(text || '').replace(/^\uFEFF/, '');
+    const sep = (() => { const head = t.slice(0, t.indexOf('\n') >>> 0); return (head.match(/;/g) || []).length > (head.match(/,/g) || []).length ? ';' : ','; })();
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (q) {
+        if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && t[i + 1] === '\n') i++;
+        row.push(cell); cell = '';
+        if (row.some((x) => x.trim())) rows.push(row);
+        row = [];
+      } else cell += c;
+    }
+    row.push(cell);
+    if (row.some((x) => x.trim())) rows.push(row);
+    return rows;
+  }
+  const LIKED = /^(liked songs|titres lik[eé]s|titres aim[eé]s|your library|favorites?|favoris|saved tracks|liked)$/i;
+  function parseSpotifyCsv(text, fileName = '') {
+    const rows = csvRows(text);
+    const out = { likes: [], playlists: [] };
+    if (rows.length < 2) return out;
+    const head = rows[0].map((h) => String(h).trim().toLowerCase());
+    const col = (re, not) => head.findIndex((h) => re.test(h) && !(not && not.test(h)));
+    const iTitle = col(/^(track name|track|title|song|song name|name|titre|nom)$|track name|song title/);
+    const iArtist = col(/artist/, /uri|id$|url/);
+    const iAlbum = col(/^album( name)?$|^album$/, /artist|uri|image|url/);
+    const iDur = col(/duration|length|dur[eé]e/);
+    const iList = col(/^playlist( name)?$|^playlist$|^liste$/);
+    if (iTitle < 0 || iArtist < 0) return out;
+    const lists = new Map();
+    const base = String(fileName).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    for (const r of rows.slice(1, 50001)) {
+      const title = String(r[iTitle] || '').trim().slice(0, 300);
+      const artist = String(r[iArtist] || '').split(/\s*[,;]\s*(?=\S)/)[0].replace(/\\,/g, ',').trim().slice(0, 300);
+      if (!title || !artist) continue;
+      const t = { title, artist };
+      if (iAlbum >= 0 && String(r[iAlbum] || '').trim()) t.album = String(r[iAlbum]).trim().slice(0, 300);
+      if (iDur >= 0) {
+        const d = String(r[iDur] || '').trim();
+        const mmss = d.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+        const n = Number(d);
+        const secs = mmss ? (mmss[3] ? (+mmss[1]) * 3600 + (+mmss[2]) * 60 + (+mmss[3]) : (+mmss[1]) * 60 + (+mmss[2])) : n > 10000 ? Math.round(n / 1000) : n;
+        if (secs > 0 && secs < 86400) t.duration = secs;
+      }
+      const listName = iList >= 0 ? String(r[iList] || '').trim() : base;
+      if (!listName || LIKED.test(listName) || /liked|lik[eé]s|favorit/i.test(iList >= 0 ? '' : listName)) out.likes.push(t);
+      else {
+        if (!lists.has(listName)) lists.set(listName, []);
+        lists.get(listName).push(t);
+      }
+    }
+    for (const [name, tracks] of lists) out.playlists.push({ name: name.slice(0, 200), tracks });
+    return out;
+  }
+
   const api = {
+    parseSpotifyCsv,
     pickReleases,
     listenEntry, isListed, toggleListen,
     artistGroupName, artistGroupKey, songGroupKey, pickTrackAlbum,
