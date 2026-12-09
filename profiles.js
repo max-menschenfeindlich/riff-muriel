@@ -22,7 +22,7 @@
   const photoOf = (id) => { try { const v = id === P.id ? localStorage.getItem(PHOTO) : P.peek(id, PHOTO); return isPhoto(v) ? v : ''; } catch (e) { return ''; } };
   const avatar = (p, size = '') => {
     const photo = p.photo !== undefined ? p.photo : photoOf(p.id);
-    if (photo) return `<span class="profile-avatar photo${size ? ` ${size}` : ''}" style="background:${p.color} center/cover no-repeat url('${photo}')" aria-hidden="true"></span>`;
+    if (photo) return `<span class="profile-avatar photo${size ? ` ${size}` : ''}" style="background:transparent center/cover no-repeat url('${photo}')" aria-hidden="true"></span>`;
     return `<span class="profile-avatar${size ? ` ${size}` : ''}${p.emoji ? ' emoji' : ''}" style="background:${p.color};color:${inkOn(p.color)}" aria-hidden="true">${esc(p.emoji || initial(p.name))}</span>`;
   };
   window.MurielProfileAvatar = avatar;

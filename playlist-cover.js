@@ -2,7 +2,7 @@
 // playlist as a small JPEG, so it syncs and travels with a shared playlist), the button next to it takes the
 // cover off again. Also gives profiles.js the same picture shrinking for profile photos (MurielImage.fit).
 (() => {
-  // a picked image as a square JPEG data URL, at most `size` pixels a side (center-cropped)
+  // a picked image as a square data URL (JPEG, or WebP/PNG with its transparency), at most `size` pixels a side (center-cropped)
   function fit(file, size = 512, quality = 0.82) {
     return new Promise((resolve, reject) => {
       if (!file || !/^image\//.test(file.type || '')) { reject(new Error('not an image')); return; }
@@ -16,7 +16,17 @@
           const c = document.createElement('canvas');
           c.width = c.height = out;
           c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
-          resolve(c.toDataURL('image/jpeg', quality));
+          // Dig: a PNG/WebP/GIF keeps its transparency (WebP, or PNG where WebP can't be made); a photo stays JPEG
+          if (!/^image\/(png|webp|gif)$/i.test(file.type)) { resolve(c.toDataURL('image/jpeg', quality)); return; }
+          const webp = c.toDataURL('image/webp', quality);
+          let url = webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/png');
+          if (url.length > 290e3 && out > 128) { // a big PNG: half the size still fits storage and sync
+            const h = document.createElement('canvas');
+            h.width = h.height = Math.round(out / 2);
+            h.getContext('2d').drawImage(c, 0, 0, h.width, h.height);
+            url = url.startsWith('data:image/webp') ? h.toDataURL('image/webp', quality) : h.toDataURL('image/png');
+          }
+          resolve(url);
         } catch (e) { reject(e); } finally { URL.revokeObjectURL(url); }
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('unreadable image')); };

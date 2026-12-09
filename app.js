@@ -225,7 +225,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.t = T;
   window.applyI18n = (lang) => I18N.setLang(lang);
   // shown often but not on the page until then (a song's menu, everyday messages): asked for along with the page
-  if (I18N.known) I18N.known(['Play next', 'Add to queue', 'Add to playlist…', 'Add to favorites', 'Remove from favorites', 'Go to artist',
+  if (I18N.known) I18N.known(['Play next', 'Add to queue', 'Add to playlist…', 'Add to favorites', 'Remove from favorites', 'Go to artist', 'Go to album', 'Edit info…', 'Listen later', 'Remove from Listenlist',
     'Download…', 'Remove from playlist', 'Playing next', 'Added to queue', 'Already in the queue', 'Added to "{0}"', 'Already in "{0}"',
     'Added {0} tracks to "{1}"', 'Playlist deleted', 'Link copied{0}', 'Removed from library', 'Could not play this song. Try again or skip.',
     'Offline: connect to the internet to search new tracks', 'No matching tracks. Try a different search', 'Search for "{0}"', 'Actions',
@@ -2190,50 +2190,68 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, true);
   })();
 
-  function openTrackRenameDialog() {
-    const currentTitle = state.currentTrack?.title || '';
-    const currentArtist = state.currentTrack?.artist || '';
-
-    if (el.inputRenameTitle) el.inputRenameTitle.value = currentTitle;
-    if (el.inputRenameArtist) el.inputRenameArtist.value = currentArtist;
+  // Dig: any song can be edited (from its ⋯ menu), not only the one playing; the change reaches every list
+  let renameTrackTarget = null;
+  const inputRenameAlbum = document.getElementById('rename-track-album');
+  function openTrackRenameDialog(track) {
+    const t = track && track.title !== undefined ? track : state.currentTrack;
+    if (!t) return;
+    renameTrackTarget = t;
+    if (el.inputRenameTitle) el.inputRenameTitle.value = t.title || '';
+    if (el.inputRenameArtist) el.inputRenameArtist.value = t.artist || '';
+    if (inputRenameAlbum) inputRenameAlbum.value = t.album || '';
     if (el.renameTrackModal) openModal(el.renameTrackModal);
     if (el.inputRenameTitle) el.inputRenameTitle.focus();
   }
+  const btnRenameTrackCover = document.getElementById('btn-rename-track-cover');
+  if (btnRenameTrackCover) btnRenameTrackCover.addEventListener('click', () => {
+    const t = renameTrackTarget;
+    if (el.renameTrackModal) closeModal(el.renameTrackModal);
+    if (t) openTrackArtModal(t, btnRenameTrackCover);
+  });
 
-  if (el.btnEditCurrentTrack) el.btnEditCurrentTrack.addEventListener('click', openTrackRenameDialog);
+  if (el.btnEditCurrentTrack) el.btnEditCurrentTrack.addEventListener('click', () => openTrackRenameDialog(state.currentTrack));
   if (el.btnCancelRenameTrack) el.btnCancelRenameTrack.addEventListener('click', () => closeModal(el.renameTrackModal));
 
   if (el.btnConfirmRenameTrack) {
     el.btnConfirmRenameTrack.addEventListener('click', () => {
+      const target = renameTrackTarget || state.currentTrack;
+      if (!target) { if (el.renameTrackModal) closeModal(el.renameTrackModal); return; }
       const newTitle = el.inputRenameTitle ? el.inputRenameTitle.value.trim() || 'Untitled track' : 'Untitled track';
       const newArtist = el.inputRenameArtist ? el.inputRenameArtist.value.trim() || 'Unknown artist' : 'Unknown artist';
+      const newAlbum = inputRenameAlbum ? inputRenameAlbum.value.trim() : (target.album || '');
+      const before = { ...target }; // matched by what it was, before any list's copy changes
 
       // the artist's channel stays with the artist it came with, not with a name typed over it
-      const artistChanged = !!state.currentTrack && state.currentTrack.artist !== newArtist;
-      if (state.currentTrack) {
-        state.currentTrack.title = newTitle;
-        state.currentTrack.artist = newArtist;
-        if (artistChanged) delete state.currentTrack.artistId;
-      }
-
-      updateNowPlayingUI(state.currentTrack);
-
+      const artistChanged = target.artist !== newArtist;
+      const edit = (t) => {
+        t.title = newTitle;
+        t.artist = newArtist;
+        if (newAlbum) t.album = newAlbum; else delete t.album;
+        if (artistChanged) delete t.artistId;
+      };
       const updateArr = (arr) => {
         let updated = false;
-        arr.forEach(t => {
-          if (t.id === state.currentTrack?.id) {
-            t.title = newTitle;
-            t.artist = newArtist;
-            if (artistChanged) delete t.artistId;
-            updated = true;
-          }
-        });
+        (arr || []).forEach(t => { if (t && isSameTrack(t, before)) { edit(t); updated = true; } });
         return updated;
       };
+      if (target !== state.currentTrack) edit(target);
+      if (state.currentTrack && isSameTrack(state.currentTrack, before)) {
+        edit(state.currentTrack);
+        updateNowPlayingUI(state.currentTrack);
+      }
 
       if (updateArr(state.history)) localStorage.setItem('devsize_history', JSON.stringify(state.history));
       if (updateArr(state.favorites)) localStorage.setItem('devsize_favorites', JSON.stringify(state.favorites));
       if (updateArr(state.queue)) renderQueueView();
+      let inPlaylists = false;
+      (state.playlists || []).forEach((p) => { if (p && updateArr(p.tracks)) inPlaylists = true; });
+      if (inPlaylists) {
+        localStorage.setItem('devsize_playlists', JSON.stringify(state.playlists));
+        if (state.currentView === 'playlist' && state.currentPlaylistId) openPlaylistDetail(state.currentPlaylistId);
+      }
+      if (state.currentView === 'favorites') renderFavoritesView();
+      renameTrackTarget = null;
 
       sendStateToServer();
       updateMediaSession();
@@ -7590,6 +7608,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isMix = album.type === 'Daily Mix';
     if (btnSaveAlbum) btnSaveAlbum.hidden = isMix;
     updateSaveAlbumButton();
+    refreshListenButtons();
     const box = document.getElementById('daily-mix-feedback');
     if (!box) return;
     box.classList.toggle('hidden', !isMix || Lib.isMixRated(getMixFeedback(), album.id));
@@ -8466,7 +8485,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     ];
     if (track.artist && !/^unknown artist$/i.test(track.artist)) {
       items.push({ label: 'Go to artist', run: () => openTrackArtist(track) });
+      if (track.platform !== 'local' || track.album) items.push({ label: 'Go to album', run: () => openTrackAlbum(track) });
     }
+    items.push({ label: Lib.isListed(getListenlist(), 'track', track) ? 'Remove from Listenlist' : 'Listen later', run: () => toggleListenlist('track', track) });
+    items.push({ label: 'Edit info…', run: () => openTrackRenameDialog(track) });
     if (track.platform !== 'local') {
       items.push({ label: 'Download…', run: () => openDownloadModal(track) });
     }
@@ -8778,6 +8800,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     return track && track.platform === 'youtube' && /^[\w-]{11}$/.test(String(track.id || '')) ? track.id : '';
   }
 
+  // Dig: the album a song is on (iTunes, like the album search): by its album name, or by the song itself
+  async function openTrackAlbum(track) {
+    const artist = String(track.artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0].trim();
+    const ask = async (q) => {
+      try {
+        const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        return data && data.success && Array.isArray(data.albums) ? data.albums : [];
+      } catch (e) { return null; }
+    };
+    showToast(Tm('Looking for the album…'), 'info');
+    let albums = track.album ? await ask(`${track.album} ${artist}`) : [];
+    let album = albums && Lib.pickTrackAlbum(albums, track);
+    if (!album) {
+      const M = window.MurielLyricsMatch;
+      const title = (M && M.parseForLyrics(track.title, track.artist).titles[0]) || track.title || '';
+      const bySong = await ask(`${title} ${artist}`);
+      if (bySong === null && albums === null) { showToast(Tm("Couldn't reach the album service"), 'error'); return; }
+      album = Lib.pickTrackAlbum(bySong || [], track);
+    }
+    if (!album) { showToast(Tm("Couldn't find this song's album"), 'info'); return; }
+    openAlbum(album);
+  }
+
   function openTrackArtist(track) {
     if (track && track.artist) openArtistProfile(track.artist, { id: track.artistId, video: trackVideoId(track) });
   }
@@ -8888,6 +8934,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let artistOnPage = null;
   function updateFollowButton() {
     updateArtistBlockButton();
+    refreshListenButtons();
     const btn = document.getElementById('btn-artist-follow');
     if (!btn) return;
     const on = !!artistOnPage && Lib.isArtistFollowed(getFollowedArtists(), artistOnPage);
@@ -10709,11 +10756,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     requestAnimationFrame(() => {
       document.querySelectorAll('.no-enter-anim').forEach(c => c.classList.remove('no-enter-anim'));
-      [el.viewDiscover, el.viewFavorites, el.viewAlbums, document.getElementById('view-artists'), el.viewLocal, el.viewHistory, el.viewQueue, el.viewPlaylistDetail, el.viewAlbum, el.viewArtist, el.viewSettings].forEach(v => {
+      [el.viewDiscover, el.viewFavorites, el.viewAlbums, document.getElementById('view-artists'), document.getElementById('view-listenlist'), el.viewLocal, el.viewHistory, el.viewQueue, el.viewPlaylistDetail, el.viewAlbum, el.viewArtist, el.viewSettings].forEach(v => {
         if (v) v.classList.remove('active');
       });
 
-        [el.navDiscover, el.navFavorites, el.navAlbums, document.getElementById('nav-artists'), el.navLocal, el.navHistory, el.navQueue, el.navSettings].forEach(n => {
+        [el.navDiscover, el.navFavorites, el.navAlbums, document.getElementById('nav-artists'), document.getElementById('nav-listenlist'), el.navLocal, el.navHistory, el.navQueue, el.navSettings].forEach(n => {
           if (n) n.classList.remove('active');
         });
 
@@ -10730,6 +10777,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (el.viewAlbums) el.viewAlbums.classList.add('active');
             if (el.navAlbums) el.navAlbums.classList.add('active');
             renderSavedAlbums();
+          } else if (viewName === 'listenlist') {
+            const v = document.getElementById('view-listenlist');
+            const n = document.getElementById('nav-listenlist');
+            if (v) v.classList.add('active');
+            if (n) n.classList.add('active');
+            renderListenlist();
           } else if (viewName === 'artists') {
             const v = document.getElementById('view-artists');
             const n = document.getElementById('nav-artists');
@@ -14874,7 +14927,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const spChkLikes2 = document.getElementById('sp-chk-likes-2');
   const spChkPlaylists2 = document.getElementById('sp-chk-playlists-2');
   let currentSpotifyImportMode = 'link';
-  let parsedSpotifyExport = { likes: [], playlists: [] };
+  let parsedSpotifyExport = { likes: [], playlists: [], albums: [], artists: [] };
+  const spChkLibrary = document.getElementById('sp-chk-library');
   let spLoginPollTimer = null;
   let spotifyConnected = false;
   const spotifyHeaders = { 'X-Muriel-Token': window.electronAPI?.serverToken || '' };
@@ -15129,7 +15183,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnSpPickFiles && spFileInput) {
     btnSpPickFiles.addEventListener('click', () => spFileInput.click());
     spFileInput.addEventListener('change', async () => {
-      parsedSpotifyExport = { likes: [], playlists: [] };
+      parsedSpotifyExport = { likes: [], playlists: [], albums: [], artists: [] };
       const files = Array.from(spFileInput.files || []);
       if (!files.length) {
         if (spFileInfo) spFileInfo.textContent = 'No files selected';
@@ -15152,6 +15206,18 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (title && artist) {
                 parsedSpotifyExport.likes.push({ title: String(title).trim(), artist: String(artist).trim(), duration });
               }
+            }
+          }
+          // Dig: YourLibrary.json also lists saved albums and followed artists
+          if (Array.isArray(json?.albums)) {
+            for (const a of json.albums) {
+              if (a && a.album && a.artist) parsedSpotifyExport.albums.push({ title: String(a.album).trim().slice(0, 300), artist: String(a.artist).trim().slice(0, 300) });
+            }
+          }
+          if (Array.isArray(json?.artists)) {
+            for (const a of json.artists) {
+              const name = a && (a.name || a.artist);
+              if (name) parsedSpotifyExport.artists.push({ name: String(name).trim().slice(0, 300) });
             }
           }
           const rawPlaylists = Array.isArray(json?.playlists) ? json.playlists : (Array.isArray(json) && json[0]?.items ? json : null);
@@ -15203,7 +15269,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!spotifyModal) return;
     if (spLoginPollTimer) { clearInterval(spLoginPollTimer); spLoginPollTimer = null; }
     setSpotifyImportMode('link');
-    parsedSpotifyExport = { likes: [], playlists: [] };
+    parsedSpotifyExport = { likes: [], playlists: [], albums: [], artists: [] };
+    if (spChkLibrary) { spChkLibrary.checked = true; spChkLibrary.disabled = false; }
     if (spFileInput) spFileInput.value = '';
     if (spFileInfo) spFileInfo.textContent = 'No files selected';
     if (spChkLikes) { spChkLikes.checked = true; spChkLikes.disabled = false; }
@@ -15223,7 +15290,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (spotifyTargetTrigger) spotifyTargetTrigger.disabled = false;
     if (spotifyImportTarget) {
       spotifyImportTarget.disabled = false;
-      spotifyImportTarget.innerHTML = '<option value="new">New playlist (Spotify name)</option>';
+      spotifyImportTarget.innerHTML = '<option value="new">New playlist (Spotify name)</option><option value="__favorites">Favorites (liked songs)</option>';
       state.playlists.forEach(p => {
         const opt = document.createElement('option');
         opt.value = p.id;
@@ -15233,7 +15300,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       spotifyImportTarget.value = 'new';
     }
     if (spotifyTargetMenu) {
-      spotifyTargetMenu.innerHTML = '<button class="m3-dropdown-option selected" data-value="new" type="button">New playlist (Spotify name)</button>';
+      spotifyTargetMenu.innerHTML = '<button class="m3-dropdown-option selected" data-value="new" type="button" data-i18n>New playlist (Spotify name)</button><button class="m3-dropdown-option" data-value="__favorites" type="button" data-i18n>Favorites (liked songs)</button>';
       if (spotifyTargetLabel) spotifyTargetLabel.textContent = 'New playlist (Spotify name)';
       state.playlists.forEach(p => {
         const opt = document.createElement('button');
@@ -15296,12 +15363,42 @@ document.addEventListener('DOMContentLoaded', async () => {
     return added;
   }
 
-  async function runSpotifyImport({ likes = [], playlists = [], skippedPlaylists = [] }) {
+  function saveFavoritesAfterImport(found) {
+    if (mergeIntoFavorites(found) > 0) {
+      localStorage.setItem('devsize_favorites', JSON.stringify(state.favorites));
+      updateFavoritesBadge();
+      updateFavoriteIcon();
+      if (state.currentView === 'favorites') renderFavoritesView();
+    }
+  }
+
+  async function runSpotifyImport({ likes = [], playlists = [], skippedPlaylists = [], albums = [], artists = [] }) {
     const likesToImport = likes || [];
     const playlistsToImport = playlists || [];
-    const totalItemsCount = likesToImport.length + playlistsToImport.reduce((acc, p) => acc + (p.tracks ? p.tracks.length : 0), 0);
+    const totalItemsCount = likesToImport.length + playlistsToImport.reduce((acc, p) => acc + (p.tracks ? p.tracks.length : 0), 0) + albums.length;
+    // followed artists need no lookup: by name, like following from a page opened by name
+    let followedNew = 0;
+    if (artists.length) {
+      let fl = getFollowedArtists();
+      for (const a of artists) {
+        if (Lib.isArtistFollowed(fl, a)) continue;
+        const r = Lib.toggleFollowArtist(fl, a);
+        if (r.followed) { fl = r.list; followedNew++; }
+      }
+      if (followedNew) {
+        setFollowedArtists(fl);
+        // the Artists tab is off by default: show it, or the imported artists would be nowhere to see
+        if (typeof applyShowArtists === 'function') { localStorage.setItem('muriel_show_artists', '1'); applyShowArtists(); }
+      }
+    }
 
     if (totalItemsCount === 0) {
+      if (followedNew && spotifyStatus) {
+        spotifyStatus.textContent = Tf('Followed {0} artists', followedNew);
+        spotifyStatus.style.color = 'var(--md-sys-color-primary, #6750A4)';
+        spotifyStatus.classList.remove('hidden');
+        return;
+      }
       if (spotifyStatus) {
         spotifyStatus.textContent = 'No tracks found to import';
         spotifyStatus.style.color = 'var(--md-sys-color-error, #ba1a1a)';
@@ -15345,13 +15442,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         globalCompleted += likesToImport.length;
         totalFoundCount += foundLikes.length;
-        const addedFav = mergeIntoFavorites(foundLikes) > 0;
-        if (addedFav) {
-          localStorage.setItem('devsize_favorites', JSON.stringify(state.favorites));
-          updateFavoritesBadge();
-          updateFavoriteIcon();
-          if (state.currentView === 'favorites') renderFavoritesView();
-        }
+        saveFavoritesAfterImport(foundLikes);
       }
 
       if (playlistsToImport.length > 0) {
@@ -15368,6 +15459,24 @@ document.addEventListener('DOMContentLoaded', async () => {
           matched.push([pl, found]);
         }
         matched.forEach(([pl, found]) => createPlaylist(pl.name, found, pl.cover || ''));
+      }
+
+      // saved albums: each one looked up on iTunes (the album pages' source), by its name and artist
+      for (const a of albums) {
+        let found = null;
+        try {
+          const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(`${a.title} ${a.artist}`)}`);
+          const data = await res.json();
+          found = data && data.success ? Lib.pickTrackAlbum(data.albums, { artist: a.artist, album: a.title }) : null;
+        } catch (e) {}
+        if (found) {
+          totalFoundCount++;
+          if (!Lib.isAlbumSaved(getSavedAlbums(), found)) setSavedAlbums(Lib.toggleSavedAlbum(getSavedAlbums(), found).list);
+          if (typeof applyShowAlbums === 'function' && localStorage.getItem('muriel_show_albums') !== '1') { localStorage.setItem('muriel_show_albums', '1'); applyShowAlbums(); }
+        }
+        globalCompleted++;
+        wavy.set(Math.round((globalCompleted / totalItemsCount) * 100));
+        if (spotifyProgressLabel) spotifyProgressLabel.textContent = `${globalCompleted} / ${totalItemsCount}`;
       }
 
       const notFound = totalItemsCount - totalFoundCount;
@@ -15412,8 +15521,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function handleSpotifyFileImport() {
     const doLikes = !!(spChkLikes && spChkLikes.checked);
     const doPlaylists = !!(spChkPlaylists && spChkPlaylists.checked);
+    const doLibrary = !!(spChkLibrary && spChkLibrary.checked);
 
-    if (!doLikes && !doPlaylists) {
+    if (!doLikes && !doPlaylists && !doLibrary) {
       if (spotifyStatus) {
         spotifyStatus.textContent = 'Select at least Liked songs or Playlists';
         spotifyStatus.style.color = 'var(--md-sys-color-error, #ba1a1a)';
@@ -15424,7 +15534,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const likesToImport = doLikes ? (parsedSpotifyExport.likes || []) : [];
     const playlistsToImport = doPlaylists ? (parsedSpotifyExport.playlists || []) : [];
-    if (!likesToImport.length && !playlistsToImport.length) {
+    const albums = doLibrary ? parsedSpotifyExport.albums || [] : [];
+    const artists = doLibrary ? parsedSpotifyExport.artists || [] : [];
+    if (!likesToImport.length && !playlistsToImport.length && !albums.length && !artists.length) {
       if (spotifyStatus) {
         spotifyStatus.textContent = 'No tracks found in the selected files';
         spotifyStatus.style.color = 'var(--md-sys-color-error, #ba1a1a)';
@@ -15432,7 +15544,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       return;
     }
-    await runSpotifyImport({ likes: likesToImport, playlists: playlistsToImport });
+    await runSpotifyImport({ likes: likesToImport, playlists: playlistsToImport, albums, artists });
   }
 
   async function handleSpotifyLoginImport() {
@@ -15590,6 +15702,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const targetVal = spotifyImportTarget ? spotifyImportTarget.value : 'new';
       if (targetVal === 'new') {
         createPlaylist(data.name || 'Spotify Playlist', foundTracks, data.cover || '');
+      } else if (targetVal === '__favorites') {
+        // Dig: Spotify's liked songs, copied into a playlist on Spotify first (the API won't give them anymore)
+        saveFavoritesAfterImport(foundTracks);
       } else {
         const pl = state.playlists.find(p => p.id === targetVal);
         if (pl) {
@@ -18631,6 +18746,195 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   applyShowArtists();
 
+  // ---- Dig: the Listenlist, songs / albums / artists to listen to later (synced, library-pages.js decides keys) ----
+  const LISTENLIST_KEY = 'dig_listenlist';
+  const getListenlist = () => safeArray(LISTENLIST_KEY);
+  function setListenlist(list) {
+    try { localStorage.setItem(LISTENLIST_KEY, JSON.stringify(list)); } catch (e) { showToast(Tm('Storage is full: some changes could not be saved'), 'error'); }
+    window.dispatchEvent(new Event('dig:listenlist'));
+  }
+  function toggleListenlist(kind, x) {
+    const r = Lib.toggleListen(getListenlist(), kind, x);
+    setListenlist(r.list);
+    showToast(Tm(r.listed ? 'Added to your Listenlist' : 'Removed from your Listenlist'), 'info');
+    return r.listed;
+  }
+  function updateListenlistNav() {
+    const n = getListenlist().length;
+    const badge = document.getElementById('listenlist-count');
+    if (badge) badge.textContent = n;
+    const nav = document.getElementById('nav-listenlist');
+    // like the Albums and Artists tabs: only there once it has something
+    if (nav && nav.classList.contains('nav-collapsed') === !!n) { nav.classList.toggle('nav-collapsed', !n); refreshStacks(); updateNavIndicator(false); }
+  }
+  function renderListenlist() {
+    const body = document.getElementById('listenlist-body');
+    if (!body) return;
+    const all = getListenlist().filter((e) => e && e.kind);
+    body.innerHTML = '';
+    if (!all.length) {
+      body.innerHTML = `<div class="empty-hint">${escapeHtml(T('Nothing here yet. Use "Listen later" in a song\'s ⋯ menu, or on an album or artist page.'))}</div>`;
+      return;
+    }
+    const section = (title) => {
+      const h = document.createElement('h3');
+      h.className = 'section-title listenlist-heading';
+      h.textContent = T(title);
+      body.appendChild(h);
+      const box = document.createElement('div');
+      body.appendChild(box);
+      return box;
+    };
+    const tracks = all.filter((e) => e.kind === 'track');
+    const albums = all.filter((e) => e.kind === 'album');
+    const artists = all.filter((e) => e.kind === 'artist');
+    if (tracks.length) {
+      const box = section('Songs');
+      box.className = 'track-list';
+      renderTracks(box, tracks.map(({ kind, key, addedAt, ...t }) => t), 'listenlist');
+    }
+    if (albums.length) {
+      const box = section('Albums');
+      box.className = 'saved-albums-grid';
+      renderAlbumCards(box, albums, (a) => [a.artist, a.year].filter(Boolean).join(' · '));
+    }
+    if (artists.length) {
+      const box = section('Artists');
+      box.className = 'followed-artists-grid';
+      artists.forEach((a) => box.appendChild(followedArtistCard(a)));
+    }
+  }
+  // "Listen later" on the album and artist pages, next to Save / Follow
+  const LISTEN_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
+  function listenButton(id, after, kind, current) {
+    if (!after || document.getElementById(id)) return document.getElementById(id);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-icon-pill listen-later-btn';
+    b.id = id;
+    b.title = T('Listen later');
+    b.setAttribute('aria-label', b.title);
+    b.innerHTML = LISTEN_ICON;
+    after.after(b);
+    b.addEventListener('click', () => { const x = current(); if (x) toggleListenlist(kind, x); });
+    return b;
+  }
+  // Dig: playlists made from your taste, kept: My Wave as it is now, or a Daily Mix, saved as a playlist of your own
+  function saveTasteAsPlaylist(name, tracks) {
+    const list = (tracks || []).filter(Boolean);
+    if (!list.length) { showToast(Tm('Nothing to save yet'), 'info'); return; }
+    createPlaylist(`${name} · ${new Date().toLocaleDateString()}`, list.map(stampAddedAt));
+    showToast(Tm('Saved as a playlist'), 'success');
+  }
+  const btnSaveMyWave = document.getElementById('btn-save-my-wave');
+  if (btnSaveMyWave) btnSaveMyWave.addEventListener('click', () => saveTasteAsPlaylist(state.isHotPicks ? (state.hotPicksTitle || 'Hot picks') : 'My Wave', myWaveCurrentTracks));
+  function refreshMixSaveButton() {
+    const b = listenButton('btn-save-mix', btnSaveAlbum, 'mix', () => null);
+    if (!b) return;
+    b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+    b.title = T('Save as playlist');
+    b.setAttribute('aria-label', b.title);
+    b.hidden = !(albumOnPage && albumOnPage.type === 'Daily Mix');
+    if (!b.dataset.wired) {
+      b.dataset.wired = '1';
+      b.addEventListener('click', () => { if (albumOnPage && albumOnPage.type === 'Daily Mix') saveTasteAsPlaylist(albumOnPage.title || 'Daily Mix', albumOnPage.tracks); });
+    }
+  }
+  function refreshListenButtons() {
+    refreshMixSaveButton();
+    const ab = listenButton('btn-listen-album', btnSaveAlbum, 'album', () => (albumOnPage && albumOnPage.type !== 'Daily Mix' ? albumOnPage : null));
+    if (ab) {
+      ab.hidden = !albumOnPage || albumOnPage.type === 'Daily Mix';
+      const on = !!albumOnPage && Lib.isListed(getListenlist(), 'album', albumOnPage);
+      ab.classList.toggle('active', on); ab.setAttribute('aria-pressed', String(on));
+    }
+    const rb = listenButton('btn-listen-artist', document.getElementById('btn-artist-follow'), 'artist', () => artistOnPage);
+    if (rb) {
+      const on = !!artistOnPage && Lib.isListed(getListenlist(), 'artist', artistOnPage);
+      rb.classList.toggle('active', on); rb.setAttribute('aria-pressed', String(on));
+    }
+  }
+  window.addEventListener('dig:listenlist', () => { updateListenlistNav(); refreshListenButtons(); if (state.currentView === 'listenlist') renderListenlist(); });
+  const navListenlist = document.getElementById('nav-listenlist');
+  if (navListenlist) navListenlist.addEventListener('click', () => switchView('listenlist'));
+  updateListenlistNav();
+
+  // ---- Dig: notifications on the home page: new and upcoming releases of the artists you follow and play most ----
+  const RELEASES_KEY = 'dig_releases';
+  const RELEASES_SEEN_KEY = 'dig_releases_seen';
+  const RELEASES_EVERY = 6 * 3600e3;
+  let releasesBusy = false;
+  function releaseArtists() {
+    const out = [], seen = new Set();
+    const add = (name, id) => {
+      const k = Lib.artistGroupKey(name);
+      if (!k || seen.has(k) || out.length >= 20) return;
+      seen.add(k);
+      out.push({ name: Lib.artistGroupName(name) || name, id: id || '' });
+    };
+    getFollowedArtists().forEach((a) => a && add(a.name, a.id));
+    try { (window.MurielEncore ? window.MurielEncore.stats('month').artists : []).slice(0, 12).forEach((a) => add(a.name)); } catch (e) {}
+    return out;
+  }
+  async function refreshReleases(force = false) {
+    const cache = safeJson(RELEASES_KEY, null);
+    if (cache && Array.isArray(cache.albums)) renderReleases(cache.albums);
+    if (releasesBusy || !state.serverPort || document.hidden) return;
+    if (!force && cache && Date.now() - (cache.t || 0) < RELEASES_EVERY) return;
+    const artists = releaseArtists();
+    if (!artists.length) return;
+    releasesBusy = true;
+    const albums = [];
+    try {
+      for (const a of artists) {
+        const q = new URLSearchParams({ name: a.name });
+        if (a.id) q.set('id', a.id);
+        try {
+          const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/artist-albums?${q}`);
+          const data = await res.json();
+          if (data && data.success && Array.isArray(data.albums)) albums.push(...data.albums.slice(0, 6));
+        } catch (e) {}
+      }
+      const keep = Lib.pickReleases(albums);
+      const list = [...keep.fresh.slice(0, 12), ...keep.soon.slice(0, 8)];
+      try { localStorage.setItem(RELEASES_KEY, JSON.stringify({ t: Date.now(), albums: list })); } catch (e) {}
+      const seen = new Set(safeArray(RELEASES_SEEN_KEY));
+      const unseen = list.filter((a) => !seen.has(a.id));
+      if (cache && unseen.length) showToast(unseen.length === 1 ? Tf('New: {0} by {1}', unseen[0].title, unseen[0].artist) : Tf('{0} new releases from your artists', unseen.length), 'info');
+      renderReleases(list);
+    } finally { releasesBusy = false; }
+  }
+  function renderReleases(albums) {
+    const box = document.getElementById('section-notifications');
+    if (!box) return;
+    const keep = Lib.pickReleases(albums || []);
+    box.hidden = !keep.fresh.length && !keep.soon.length;
+    if (box.hidden) { box.innerHTML = ''; return; }
+    const seen = new Set(safeArray(RELEASES_SEEN_KEY));
+    const fresh = keep.fresh.filter((a) => !seen.has(a.id)).length + keep.soon.filter((a) => !seen.has(a.id)).length;
+    const day = (a) => { try { return new Date(a.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); } catch (e) { return a.year || ''; } };
+    box.innerHTML = `<div class="onrepeat-head"><h3 class="section-title">${escapeHtml(T('Notifications'))}${fresh ? ` <span class="notif-dot">${fresh}</span>` : ''}</h3></div>`;
+    const row = (title, list, sub) => {
+      if (!list.length) return;
+      const h = document.createElement('div');
+      h.className = 'notif-sub';
+      h.textContent = T(title);
+      const grid = document.createElement('div');
+      grid.className = 'search-albums-row notif-row';
+      box.append(h, grid);
+      renderAlbumCards(grid, list, sub);
+    };
+    row('New releases', keep.fresh, (a) => `${a.artist} · ${day(a)}`);
+    row('Coming soon', keep.soon, (a) => `${a.artist} · ${day(a)}`);
+    // seen once shown on the home page
+    if (state.currentView === 'discover') {
+      try { localStorage.setItem(RELEASES_SEEN_KEY, JSON.stringify([...new Set([...seen, ...keep.fresh.map((a) => a.id), ...keep.soon.map((a) => a.id)])].slice(-300))); } catch (e) {}
+    }
+  }
+  setTimeout(() => refreshReleases(false), 8000);
+  setInterval(() => refreshReleases(false), 30 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshReleases(false); });
+
   function renderSpotifyHome() {
     if (!spHomeReady || !isSpotifyHome()) return;
     renderQuickAccess();
@@ -19811,6 +20115,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnChooseTrackCover) {
     btnChooseTrackCover.addEventListener('click', async () => {
       if (!trackArtCurrentTrack) return;
+      if (!(window.electronAPI && window.electronAPI.pickMedia) && window.MurielImage) {
+        // Dig: the phone (and anywhere without the desktop picker): a picked image, kept small, so it syncs too
+        const track = trackArtCurrentTrack;
+        try {
+          const file = await window.MurielImage.pick();
+          const url = file && await window.MurielImage.fit(file, 512);
+          if (!url) return;
+          setTrackArt(track, { cover: url });
+          onTrackArtUpdated(track);
+          renderTrackArtModal();
+        } catch (e) { showToast(Tm("Couldn't open that image"), 'error'); }
+        return;
+      }
       if (window.electronAPI && window.electronAPI.pickMedia) {
         const url = await window.electronAPI.pickMedia();
         if (url) {
@@ -21504,6 +21821,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // sync.js wrote these keys with what another device had; show it without a restart
     reloadFromStorage(keys) {
       const has = (k) => keys.includes(k);
+      if (has('dig_listenlist')) window.dispatchEvent(new Event('dig:listenlist')); // a linked device changed it
       if (has('devsize_playlists')) {
         state.playlists = safeArray('devsize_playlists');
         renderPlaylistsList();

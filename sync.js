@@ -70,6 +70,7 @@
     favorites: { key: 'devsize_favorites', cat: 'library', id: trackKey },
     albums: { key: 'muriel_saved_albums', cat: 'library', id: (a) => (a && a.id ? String(a.id) : '') },
     artists: { key: 'muriel_followed_artists', cat: 'library', id: artistKey },
+    listenlist: { key: 'dig_listenlist', cat: 'library', id: (e) => (e && typeof e.key === 'string' ? e.key : '') }, // Dig
     history: { key: 'devsize_history', cat: 'history', id: (t) => (trackKey(t) ? `${trackKey(t)}@${t.playedAt || 0}` : ''), sort: (a, b) => (b.playedAt || 0) - (a.playedAt || 0), cap: 100 },
   };
   // the look of the app; sizes, volume, folders and anything else that belongs to one device stay local

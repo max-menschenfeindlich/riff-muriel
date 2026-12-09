@@ -326,7 +326,7 @@
   const PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
   const initial = (n) => (Array.from(String(n || '').trim())[0] || '?').toUpperCase();
   const face = (f, code) => (f && f.photo
-    ? `<span class="profile-avatar lg photo" style="background:var(--md-sys-color-surface-variant) center/cover no-repeat url('${f.photo}')" aria-hidden="true"></span>`
+    ? `<span class="profile-avatar lg photo" style="background:transparent center/cover no-repeat url('${f.photo}')" aria-hidden="true"></span>`
     : `<span class="profile-avatar lg" style="background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container)" aria-hidden="true">${esc(initial(nameOf(code)))}</span>`);
   const songLine = (np) => `${np.track.title || I18n.T('Unknown')}${np.track.artist ? ` · ${np.track.artist}` : ''}`;
   function status(code) {

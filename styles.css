@@ -9155,3 +9155,17 @@ body.mini #btn-playbar-radio { display: none !important; }
 .profile-avatar.photo { overflow: hidden; }
 .friend-name-input { height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, .14); background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); font: inherit; }
 .friends-section .sync-device .btn-outline-pill svg, #section-friends .btn-outline-pill svg { margin-right: 4px; }
+
+/* Dig */
+.cover-single:has(> img[src^="data:image/png"]), .cover-single:has(> img[src^="data:image/webp"]),
+.cover-single > img[src^="data:image/png"], .cover-single > img[src^="data:image/webp"] { background: transparent !important; box-shadow: none !important; }
+.sp-liked-tip { font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); line-height: 1.4; margin: -4px 0 14px; }
+.rename-track-cover-btn { margin-top: 10px; align-self: flex-start; }
+.listenlist-heading { margin: 18px 0 10px; }
+.listen-later-btn.active { color: var(--md-sys-color-primary); background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent); }
+.listen-later-btn[hidden] { display: none !important; }
+.notif-dot { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); font-size: 12px; font-weight: 700; vertical-align: middle; margin-left: 6px; }
+.notif-sub { font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); margin: 6px 0 8px; font-weight: 600; }
+.notif-row { margin-bottom: 10px; }
+#nav-listenlist.nav-collapsed { max-height: 0; opacity: 0; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; pointer-events: none; }
+html.is-mobile #nav-listenlist.nav-collapsed { display: none !important; }

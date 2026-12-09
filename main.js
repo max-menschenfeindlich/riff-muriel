@@ -248,7 +248,7 @@ function runGUI() {
       minWidth: 360,
                                    minHeight: 500,
                                    backgroundColor: firstRun ? '#8d5ef2' : '#000000',
-                                   title: 'Muriel+',
+                                   title: 'Dig',
                                    icon: path.join(__dirname, 'assets', 'icon.png'),
                                    // macOS keeps its frame so the native traffic lights, rounded corners and shadow are
                                    // used; Windows and Linux draw their own controls
@@ -829,7 +829,7 @@ function runGUI() {
           let trayIcon = nativeImage.createFromPath(iconPath);
           trayIcon = trayIcon.resize({ width: 22, height: 22 });
           tray = new Tray(trayIcon);
-          tray.setToolTip('Muriel+');
+          tray.setToolTip('Dig');
           const contextMenu = Menu.buildFromTemplate([
             {
               label: 'Show/Hide',

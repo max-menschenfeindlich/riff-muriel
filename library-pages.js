@@ -216,7 +216,103 @@
     return { list: [...cur, entry], blocked: true };
   }
 
+  // Dig: one artist under several channel names ("SPG", "SPG Archive", "SPG - Topic", "SPGVEVO") counts once
+  const CHANNEL_SUFFIX = /(?:\s*[-–—|:]\s*|\s+|(?<=[a-z\d])(?=VEVO$))[([]?\s*(?:topic|vevo|official|officiel(?:le)?|archives?|channel|tv)\s*[)\]]?$/i;
+  function artistGroupName(name) {
+    let n = String(name == null ? '' : name).trim();
+    for (let i = 0; i < 3; i++) {
+      const next = n.replace(CHANNEL_SUFFIX, '').trim();
+      if (!next || next === n) break;
+      n = next;
+    }
+    return n;
+  }
+  const artistGroupKey = (name) => fold(artistGroupName(name));
+  const mainArtist = (s) => String(s == null ? '' : s).split(ARTIST_SPLIT)[0].trim();
+  // the same song uploaded twice (two videos, two channels) is one song
+  const songGroupKey = (title, artist) => `${artistGroupKey(mainArtist(artist))}::${fold(title)}`;
+
+  // "Go to album": the album search's best match for a song. Its own album name first; with none, the album
+  // iTunes lists the song on; always by the song's artist. null when nothing fits (a single, an unknown upload).
+  function pickTrackAlbum(albums, track) {
+    const artist = artistGroupKey(mainArtist(track && track.artist));
+    if (!artist) return null;
+    const byArtist = list(albums).filter((a) => {
+      const k = artistGroupKey(mainArtist(a && a.artist));
+      return a && a.id && k && (k === artist || k.includes(artist) || artist.includes(k));
+    });
+    const want = fold(String((track && track.album) || '').replace(/\s*[([](?:deluxe|remaster(?:ed)?|expanded|bonus)[^)\]]*[)\]]\s*$/i, ''));
+    if (want) {
+      const exact = byArtist.find((a) => fold(a.title) === want);
+      if (exact) return exact;
+      const near = byArtist.find((a) => fold(a.title).startsWith(want) || want.startsWith(fold(a.title)));
+      if (near) return near;
+    }
+    return byArtist[0] || null;
+  }
+
+  // ---------- Dig: the Listenlist (songs, albums and artists to listen to later) ----------
+  // One entry per thing, whatever list it was added from; the key is what sync.js merges by.
+  function listenEntry(kind, x, now = Date.now()) {
+    if (!x) return null;
+    const str = (v, n = 300) => (typeof v === 'string' || typeof v === 'number' ? String(v).slice(0, n) : '');
+    if (kind === 'track') {
+      if (!str(x.title)) return null;
+      const id = str(x.id, 200);
+      const e = { kind, title: str(x.title), artist: str(x.artist), id, platform: str(x.platform, 30) || 'youtube', addedAt: now };
+      for (const k of ['url', 'thumbnail', 'album']) if (str(x[k], 2000)) e[k] = str(x[k], 2000);
+      if (Number(x.duration) > 0) e.duration = Number(x.duration);
+      e.key = `t:${e.platform}:${id || fold(e.title) + '|' + nameKey(e.artist)}`;
+      return e;
+    }
+    if (kind === 'album') {
+      if (!str(x.title)) return null;
+      const e = { kind, id: str(x.id, 200), title: str(x.title), artist: str(x.artist), cover: str(x.cover, 2000), year: str(x.year, 10), trackCount: Number(x.trackCount) || 0, addedAt: now };
+      e.key = `a:${fold(e.title)}|${nameKey(e.artist)}`; // the same album under another country's id is the same album
+      return e;
+    }
+    if (kind === 'artist') {
+      const name = str(x.name);
+      if (!nameKey(name)) return null;
+      const e = { kind, name, id: str(x.id, 200), avatar: str(x.avatar, 2000), addedAt: now };
+      e.key = `r:${artistGroupKey(name)}`;
+      return e;
+    }
+    return null;
+  }
+  const isListed = (listenlist, kind, x) => { const e = listenEntry(kind, x, 0); return !!e && list(listenlist).some((i) => i && i.key === e.key); };
+  // adding puts it first; adding again takes it off
+  function toggleListen(listenlist, kind, x, now = Date.now()) {
+    const cur = list(listenlist);
+    const e = listenEntry(kind, x, now);
+    if (!e) return { list: cur, listed: false };
+    if (cur.some((i) => i && i.key === e.key)) return { list: cur.filter((i) => !i || i.key !== e.key), listed: false };
+    return { list: [e, ...cur], listed: true };
+  }
+
+  // ---------- Dig: notifications about releases ----------
+  // From the albums of the artists you follow and play most: what came out in the last `recentDays`, and what
+  // is announced (iTunes lists pre-orders with their future date). Newest first; soonest first.
+  function pickReleases(albums, now = Date.now(), recentDays = 45) {
+    const fresh = [], soon = [], seen = new Set();
+    for (const a of list(albums)) {
+      const t = a && Date.parse(a.date || '');
+      if (!a || !a.id || !Number.isFinite(t)) continue;
+      const k = `${fold(a.title)}|${artistGroupKey(a.artist)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (t > now) soon.push({ ...a, when: 'soon' });
+      else if (now - t <= recentDays * 864e5) fresh.push({ ...a, when: 'new' });
+    }
+    fresh.sort((x, y) => Date.parse(y.date) - Date.parse(x.date));
+    soon.sort((x, y) => Date.parse(x.date) - Date.parse(y.date));
+    return { fresh, soon };
+  }
+
   const api = {
+    pickReleases,
+    listenEntry, isListed, toggleListen,
+    artistGroupName, artistGroupKey, songGroupKey, pickTrackAlbum,
     nameKey, sameAlbum, isAlbumSaved, albumEntry, toggleSavedAlbum,
     followMatches, isArtistFollowed, toggleFollowArtist, refreshFollowed,
     localDay, planMixes, cleanFeedback, isMixRated, rateMix, feedbackAvoid,

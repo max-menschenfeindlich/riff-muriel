@@ -138,3 +138,53 @@ test('blocked artists and songs: names, featured artists, the same song from ano
   assert.deepEqual(r, { list: [{ id: '7', title: 'T', artist: 'A' }], blocked: true }, 'only what is needed to match is kept');
   assert.equal(L.toggleBlockedSong(r.list, { id: 'other', title: 't', artist: 'a' }).blocked, false);
 });
+
+test('Dig: one artist under several channel names', () => {
+  for (const n of ['SPG Archive', 'SPG - Topic', 'SPGVEVO', 'SPG (Official)', 'spg archives']) assert.equal(L.artistGroupKey(n), L.artistGroupKey('SPG'));
+  for (const n of ['TV Girl', 'Archive', 'Topic']) assert.equal(L.artistGroupName(n), n); // a name that IS the word stays
+  assert.equal(L.songGroupKey('Bonjour', 'SPG Archive, Ninho'), L.songGroupKey('BONJOUR', 'SPG'));
+  assert.notEqual(L.songGroupKey('Bonjour', 'SPG'), L.songGroupKey('Bonsoir', 'SPG'));
+});
+
+test('Dig: the album of a song', () => {
+  const albums = [
+    { id: '1', title: 'Other', artist: 'Someone Else' },
+    { id: '2', title: 'Ipséité (Deluxe)', artist: 'Damso' },
+    { id: '3', title: 'QALF', artist: 'Damso' },
+  ];
+  assert.equal(L.pickTrackAlbum(albums, { title: 'x', artist: 'Damso', album: 'QALF' }).id, '3');
+  assert.equal(L.pickTrackAlbum(albums, { title: 'x', artist: 'Damso - Topic', album: 'Ipséité' }).id, '2');
+  assert.equal(L.pickTrackAlbum(albums, { title: 'x', artist: 'Damso' }).id, '2'); // no album name: first by the artist
+  assert.equal(L.pickTrackAlbum(albums, { title: 'x', artist: 'Nobody' }), null);
+  assert.equal(L.pickTrackAlbum([], { title: 'x' }), null);
+});
+
+test('Dig: the Listenlist', () => {
+  let ll = [];
+  const song = { id: 'abc', platform: 'youtube', title: 'Song', artist: 'SPG', thumbnail: 'javascript:x'.repeat(1) };
+  ll = L.toggleListen(ll, 'track', song, 1).list;
+  ll = L.toggleListen(ll, 'album', { id: '9', title: 'QALF', artist: 'Damso' }, 2).list;
+  ll = L.toggleListen(ll, 'artist', { name: 'SPG Archive' }, 3).list;
+  assert.deepEqual(ll.map((e) => e.kind), ['artist', 'album', 'track']);
+  assert.ok(L.isListed(ll, 'artist', { name: 'SPG' })); // same artist under its other channel name
+  assert.ok(L.isListed(ll, 'album', { id: '77', title: 'QALF', artist: 'Damso - Topic' }));
+  const off = L.toggleListen(ll, 'track', song);
+  assert.equal(off.listed, false);
+  assert.equal(off.list.length, 2);
+  assert.equal(L.toggleListen([], 'track', { title: '' }).listed, false);
+  assert.equal(L.listenEntry('nope', { title: 'x' }), null);
+});
+
+test('Dig: release notifications', () => {
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const r = L.pickReleases([
+    { id: '1', title: 'Old', artist: 'A', date: '2025-01-01T08:00:00Z' },
+    { id: '2', title: 'Fresh', artist: 'A', date: '2026-12-01T08:00:00Z' },
+    { id: '3', title: 'Fresher', artist: 'B', date: '2026-12-05T08:00:00Z' },
+    { id: '4', title: 'Soon', artist: 'B', date: '2027-02-01T08:00:00Z' },
+    { id: '5', title: 'Fresh', artist: 'A - Topic', date: '2026-12-01T08:00:00Z' }, // the same, from another channel
+    { id: '6', title: 'No date', artist: 'C' },
+  ], now);
+  assert.deepEqual(r.fresh.map((a) => a.id), ['3', '2']);
+  assert.deepEqual(r.soon.map((a) => a.id), ['4']);
+});

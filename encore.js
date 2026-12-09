@@ -1,4 +1,4 @@
-// Muriel Encore: counts what you actually listen to (a play counts after 30s, or half of a short song) and
+// Dig Wrapped: counts what you actually listen to (a play counts after 30s, or half of a short song) and
 // plays it back: the "On repeat" top 3 on the home page and a story-style recap you can open any time.
 // Everything stays on the device (localStorage). Listening older than ~13 months is folded into one
 // all-time total per song (compact below), so the data stays small however long Muriel is used.
@@ -145,19 +145,31 @@
     const from = dayKey(rangeStart(period));
     const per = {}, hours = new Array(24).fill(0), activeDays = new Set();
     let plays = 0, secs = 0, foldedDays = 0;
+    // Dig: more to tell: the busiest day, the favourite weekday, the most replays in one day, the period before
+    const daySecs = {}, weekdays = new Array(7).fill(0), seenBefore = new Set();
+    let replay = null, prevSecs = 0;
+    const span = Date.now() - rangeStart(period).getTime();
+    const prevFrom = period === 'all' ? '' : dayKey(new Date(rangeStart(period).getTime() - span));
     const srcs = sources();
     for (const src of srcs) {
       for (const [d, b] of Object.entries(src.days || {})) {
-        if (d < from) continue;
+        if (d < from) {
+          for (const [k, [n, s2]] of Object.entries(b.k || {})) { seenBefore.add(k); if (d >= prevFrom) prevSecs += s2; }
+          continue;
+        }
         let any = false;
         for (const [k, [n, s]] of Object.entries(b.k || {})) {
           const e = per[k] || (per[k] = { key: k, plays: 0, secs: 0 });
           e.plays += n; e.secs += s; plays += n; secs += s;
           if (n || s > 20) any = true;
+          daySecs[d] = (daySecs[d] || 0) + s;
+          weekdays[new Date(`${d}T12:00:00`).getDay()] += s;
+          if (n > 1 && (!replay || n > replay.n)) replay = { k, n, d };
         }
         (b.h || []).forEach((n, i) => { hours[i] += n; });
         if (any) activeDays.add(d);
       }
+      if (src.old) for (const k of Object.keys(src.old.k || {})) seenBefore.add(k);
       if (period === 'all' && src.old) {
         for (const [k, [n, sec]] of Object.entries(src.old.k || {})) {
           const e = per[k] || (per[k] = { key: k, plays: 0, secs: 0 });
@@ -169,21 +181,46 @@
       }
     }
     const trackOf = (k) => { for (const src of srcs) if (src.tracks && src.tracks[k]) return src.tracks[k]; return null; };
-    const songs = Object.values(per).filter((e) => e.plays > 0 && trackOf(e.key))
-      .sort((x, y) => y.plays - x.plays || y.secs - x.secs)
-      .map((e) => { const t = trackOf(e.key); return { ...e, ...cleanTitle(t.t, t.a), raw: t }; });
+    // Dig: by name, not by upload: one song from two videos is one song, and "SPG" and "SPG Archive" one artist
+    const Lib = window.MurielLibrary;
+    const bySong = {};
+    for (const e of Object.values(per)) {
+      const t = e.plays > 0 && trackOf(e.key);
+      if (!t) continue;
+      const c = cleanTitle(t.t, t.a);
+      const g = Lib ? Lib.songGroupKey(c.title, c.artist) : e.key;
+      const s = bySong[g];
+      if (!s) { bySong[g] = { ...e, ...c, raw: t, best: e.plays }; continue; }
+      s.plays += e.plays; s.secs += e.secs;
+      if (e.plays > s.best) { s.best = e.plays; s.key = e.key; s.raw = t; Object.assign(s, c); } // the most played upload is the one shown and played
+    }
+    const songs = Object.values(bySong).sort((x, y) => y.plays - x.plays || y.secs - x.secs);
     const artists = {};
     songs.forEach((s) => {
-      const name = String(s.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)[0].trim();
+      const first = String(s.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)[0].trim();
+      const name = Lib ? Lib.artistGroupName(first) || first : first;
       if (!name) return;
-      const k = name.toLowerCase();
+      const k = Lib ? Lib.artistGroupKey(name) : name.toLowerCase();
       const a = artists[k] || (artists[k] = { name, plays: 0, secs: 0, thumb: s.raw.th });
       a.plays += s.plays; a.secs += s.secs;
     });
     const days = [...activeDays].sort();
     let streak = 0, run = 0, prev = null;
     days.forEach((d) => { const t = Date.parse(d); run = prev !== null && t - prev <= 26 * 3600e3 ? run + 1 : 1; streak = Math.max(streak, run); prev = t; });
-    return { period, plays, minutes: Math.round(secs / 60), songs, artists: Object.values(artists).sort((x, y) => y.plays - x.plays), hours, days: days.length + foldedDays, streak };
+    const artistList = Object.values(artists).sort((x, y) => y.plays - x.plays);
+    // artists heard for the first time in this period (none of their songs played before it)
+    const oldArtists = new Set();
+    for (const k of seenBefore) { const t = trackOf(k); if (t) oldArtists.add(Lib ? Lib.artistGroupKey(String(t.a || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)[0]) : String(t.a || '').toLowerCase()); }
+    const fresh = period === 'all' ? [] : artistList.filter((a) => !oldArtists.has(Lib ? Lib.artistGroupKey(a.name) : a.name.toLowerCase()));
+    const best = Object.entries(daySecs).sort((x, y) => y[1] - x[1])[0];
+    const replayed = replay && trackOf(replay.k) ? { ...cleanTitle(trackOf(replay.k).t, trackOf(replay.k).a), raw: trackOf(replay.k), n: replay.n, d: replay.d } : null;
+    return {
+      period, plays, minutes: Math.round(secs / 60), songs, artists: artistList, hours, days: days.length + foldedDays, streak,
+      bestDay: best ? { d: best[0], minutes: Math.round(best[1] / 60) } : null,
+      weekday: weekdays.some((x) => x > 0) ? weekdays.indexOf(Math.max(...weekdays)) : -1,
+      replayed, newArtists: fresh,
+      prevMinutes: period === 'all' ? null : Math.round(prevSecs / 60),
+    };
   }
   const toTrack = (s) => ({ id: s.raw.id, title: s.raw.t, artist: s.raw.a, thumbnail: s.raw.th, platform: s.raw.p, url: s.raw.u, duration: s.raw.d });
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -209,7 +246,7 @@
         <div class="onrepeat-head">
           <h3 class="section-title">${Th('On repeat')}</h3>
           <div class="onrepeat-chips">${chips}</div>
-          <button type="button" class="onrepeat-encore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 20V11M12 20V4M18 20v-6"/></svg>Encore</button>
+          <button type="button" class="onrepeat-encore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 20V11M12 20V4M18 20v-6"/></svg>Wrapped</button>
         </div>
         ${top.length ? `<div class="onrepeat-list">${top.map((s, i) => `
           <button type="button" class="onrepeat-row" data-i="${i}">
@@ -246,6 +283,10 @@
     return parts[0];
   }
 
+  const lang = () => { try { return (window.MurielI18n && window.MurielI18n.lang) || navigator.language || 'en'; } catch (e) { return 'en'; } };
+  const dayLabel = (d) => { try { return new Date(`${d}T12:00:00`).toLocaleDateString(lang(), { weekday: 'long', day: 'numeric', month: 'long' }); } catch (e) { return d; } };
+  const weekdayName = (n) => { try { return new Date(2024, 0, 7 + n, 12).toLocaleDateString(lang(), { weekday: 'long' }); } catch (e) { return String(n); } };
+
   function build(st) {
     const label = I18n.T(PERIODS[st.period]);
     if (!st.songs.length) {
@@ -257,17 +298,22 @@
     const maxH = Math.max(1, ...st.hours);
     const list = (items, fn) => `<ol class="enc-list">${items.map(fn).join('')}</ol>`;
     return [
-      `<div class="enc-slide enc-center"><p class="enc-kicker">Muriel Encore</p><h1 class="enc-big">${Th('{0}, played back.', esc(label)).replace(`${esc(label)},`, `${esc(label)},<br>`)}</h1>${pickers(st.period)}<button type="button" class="enc-go" data-next>${Th('Start')}</button></div>`,
+      `<div class="enc-slide enc-center"><p class="enc-kicker">Dig Wrapped</p><h1 class="enc-big">${Th('{0}, played back.', esc(label)).replace(`${esc(label)},`, `${esc(label)},<br>`)}</h1>${pickers(st.period)}<button type="button" class="enc-go" data-next>${Th('Start')}</button></div>`,
       `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('You listened for')}</p><h1 class="enc-num" data-count="${st.minutes}">0</h1><p class="enc-big enc-sm">${unit(st.minutes, 'minute', 'minutes')}</p><p class="enc-sub">${Th('{0} plays of {1} different songs', st.plays.toLocaleString(), st.songs.length.toLocaleString())}</p></div>`,
       `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('Your #1 song')}</p><img class="enc-cover" src="${thumb(s1)}" alt=""><h1 class="enc-big enc-title">${esc(s1.title)}</h1><p class="enc-sub">${esc(s1.artist)}</p><p class="enc-pill">${Th(s1.plays === 1 ? '{0} play' : '{0} plays', s1.plays)}</p></div>`,
       `<div class="enc-slide"><p class="enc-kicker">${Th('Your top songs')}</p>${list(st.songs.slice(0, 5), (s, i) => `<li style="--i:${i}"><span class="enc-rank">${i + 1}</span><img src="${thumb(s)}" alt=""><span><b>${esc(s.title)}</b><small>${esc(s.artist)}</small></span><em>${s.plays}</em></li>`)}</div>`,
       a1 ? `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('Your top artist')}</p><img class="enc-cover enc-round" src="${esc(a1.thumb)}" alt=""><h1 class="enc-big enc-title">${esc(a1.name)}</h1><p class="enc-sub">${Th('{0} plays · {1} min', a1.plays, Math.max(1, Math.round(a1.secs / 60)))}</p>${st.artists.length > 1 ? `<p class="enc-also">${Th('Also: {0}', st.artists.slice(1, 4).map((a) => esc(a.name)).join(', '))}</p>` : ''}</div>` : '',
+      st.artists.length > 2 ? `<div class="enc-slide"><p class="enc-kicker">${Th('Your top artists')}</p>${list(st.artists.slice(0, 5), (a, i) => `<li style="--i:${i}"><span class="enc-rank">${i + 1}</span><img class="enc-round" src="${esc(a.thumb)}" alt=""><span><b>${esc(a.name)}</b><small>${Th('{0} min', Math.max(1, Math.round(a.secs / 60)))}</small></span><em>${a.plays}</em></li>`)}</div>` : '',
+      st.newArtists && st.newArtists.length ? `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('New in your ears')}</p><h1 class="enc-num" data-count="${st.newArtists.length}">0</h1><p class="enc-big enc-sm">${unit(st.newArtists.length, 'new artist', 'new artists')}</p><p class="enc-sub">${Th('Your best find: {0}', esc(st.newArtists[0].name))}</p></div>` : '',
+      st.replayed ? `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('On a loop')}</p><img class="enc-cover" src="${thumb(st.replayed)}" alt=""><h1 class="enc-big enc-title">${esc(st.replayed.title)}</h1><p class="enc-sub">${Th('{0} times in a single day ({1})', st.replayed.n, esc(dayLabel(st.replayed.d)))}</p></div>` : '',
+      st.bestDay ? `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('Your biggest day')}</p><h1 class="enc-big">${esc(dayLabel(st.bestDay.d))}</h1><p class="enc-sub">${Th('{0} minutes of music', st.bestDay.minutes.toLocaleString())}</p>${st.weekday >= 0 ? `<p class="enc-also">${Th('Your favourite day of the week: {0}', esc(weekdayName(st.weekday)))}</p>` : ''}</div>` : '',
+      st.prevMinutes ? `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('Compared with the period before')}</p><h1 class="enc-big">${st.minutes >= st.prevMinutes ? '+' : '−'}${Math.abs(Math.round(((st.minutes - st.prevMinutes) / st.prevMinutes) * 100))}%</h1><p class="enc-sub">${Th('{0} min now, {1} min before', st.minutes.toLocaleString(), st.prevMinutes.toLocaleString())}</p></div>` : '',
       `<div class="enc-slide enc-center"><p class="enc-kicker">${Th("You're a")}</p><h1 class="enc-big">${esc(pName)}</h1><p class="enc-sub">${esc(pText)}</p><div class="enc-hours">${st.hours.map((n, i) => `<i style="--h:${(n / maxH).toFixed(3)};--i:${i}" title="${i}:00"></i>`).join('')}</div><div class="enc-hours-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div></div>`,
       `<div class="enc-slide enc-center"><p class="enc-kicker">${Th('You listened on')}</p><h1 class="enc-num" data-count="${st.days}">0</h1><p class="enc-big enc-sm">${unit(st.days, 'day', 'days')}</p><p class="enc-sub">${Th(st.streak === 1 ? 'Longest streak: {0} day in a row' : 'Longest streak: {0} days in a row', st.streak)}</p></div>`,
-      `<div class="enc-slide enc-summary"><div class="enc-card"><div class="enc-card-head"><b>Muriel Encore</b><span>${esc(label)}</span></div>
+      `<div class="enc-slide enc-summary"><div class="enc-card"><div class="enc-card-head"><b>Dig Wrapped</b><span>${esc(label)}</span></div>
         <div class="enc-card-cols"><div><small>${Th('Top songs')}</small>${st.songs.slice(0, 5).map((s, i) => `<p>${i + 1}. ${esc(s.title)}</p>`).join('')}</div><div><small>${Th('Top artists')}</small>${st.artists.slice(0, 5).map((a, i) => `<p>${i + 1}. ${esc(a.name)}</p>`).join('')}</div></div>
         <div class="enc-card-foot"><div><small>${Th('Minutes')}</small><b>${st.minutes.toLocaleString()}</b></div><div><small>${Th("You're a")}</small><b>${esc(pName)}</b></div></div></div>
-        <div class="enc-actions"><button type="button" class="enc-go" data-play>${Th('Play my top songs')}</button><button type="button" class="enc-ghost" data-share>${Th('Share')}</button></div></div>`,
+        <div class="enc-actions"><button type="button" class="enc-go" data-play>${Th('Play my top songs')}</button><button type="button" class="enc-ghost" data-save>${Th('Save as playlist')}</button><button type="button" class="enc-ghost" data-share>${Th('Share')}</button></div></div>`,
     ].filter(Boolean);
   }
   // big titles shrink until their longest word fits, so "PinkPantheress" doesn't break mid-word on a phone
@@ -305,16 +351,16 @@
   }
 
   function shareText(st) {
-    const lines = [I18n.Tf('My Muriel Encore ({0})', I18n.T(PERIODS[st.period])), I18n.Tf('{0} minutes of music', st.minutes.toLocaleString())];
+    const lines = [I18n.Tf('My Dig Wrapped ({0})', I18n.T(PERIODS[st.period])), I18n.Tf('{0} minutes of music', st.minutes.toLocaleString())];
     st.songs.slice(0, 5).forEach((s, i) => lines.push(`${i + 1}. ${s.title} - ${s.artist}`));
-    lines.push('', `${I18n.T('Muriel: free music app, no ads, no login.')} github.com/cloverscripts/riff-muriel`);
+    lines.push('', `${I18n.T('Dig: free music app, no ads, no login.')}`);
     return lines.join('\n');
   }
   async function share(st) {
     const text = shareText(st);
     const api = window.electronAPI;
-    if (api && api.shareText) { await api.shareText(I18n.T('My Muriel Encore'), text); return; }
-    if (navigator.share) { try { await navigator.share({ title: I18n.T('My Muriel Encore'), text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    if (api && api.shareText) { await api.shareText(I18n.T('My Dig Wrapped'), text); return; }
+    if (navigator.share) { try { await navigator.share({ title: I18n.T('My Dig Wrapped'), text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(text); if (window.MurielCore) window.MurielCore.toast(I18n.Tm('Copied your Encore')); } catch (e) {}
   }
 
@@ -335,7 +381,7 @@
     overlay.className = 'encore';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', 'Muriel Encore');
+    overlay.setAttribute('aria-label', 'Dig Wrapped');
     overlay.tabIndex = -1;
     returnFocus = document.activeElement;
     document.body.appendChild(overlay);
@@ -349,6 +395,16 @@
       const p = t.closest('[data-period]');
       if (p) return render(p.dataset.period);
       if (t.closest('[data-next]')) return show(1);
+      if (t.closest('[data-save]')) {
+        // Dig: the top songs of the period as a playlist of its own
+        const list = current.songs.slice(0, 50).map(toTrack);
+        const C = window.MurielCore;
+        if (list.length && C && C.createPlaylist) {
+          C.createPlaylist(I18n.Tf('My top songs · {0}', I18n.T(PERIODS[current.period])), list);
+          C.toast(I18n.Tm('Saved as a playlist'), 'success');
+        }
+        return;
+      }
       if (t.closest('[data-play]')) { const list = current.songs.slice(0, 25).map(toTrack); if (list.length) window.MurielCore.playTrack(list[0], list, 0); return close(); }
       if (t.closest('[data-share]')) return share(current);
       if (t.closest('button, a')) return;
