@@ -549,7 +549,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     themeMode: localStorage.getItem('muriel_theme_mode') || 'dark',
     paletteStyle: localStorage.getItem('muriel_palette_style') || 'classic',
     meshBrightness: parseInt(localStorage.getItem('muriel_mesh_brightness') || '100', 10),
-    themeAccent: localStorage.getItem('muriel_theme_accent') || '#6750A4',
+    themeAccent: localStorage.getItem('muriel_theme_accent') || '#2EC4B6', // Dig: the logo's turquoise
     themeIntensity: parseInt(localStorage.getItem('muriel_theme_intensity') || '0'),
     themeBrightness: parseInt(localStorage.getItem('muriel_theme_brightness') || '50'),
     trEnabled: localStorage.getItem('muriel_tr_enabled') === 'true',
@@ -20925,7 +20925,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ---- the icon on the Home button: the classic glyph, Muriel's app icon or one of its styles, or your own ----
   var HOME_ICONS = [
     { id: 'classic', label: 'Classic' },
-    { id: 'muriel', label: 'Muriel', src: 'assets/icon.svg' },
+    { id: 'muriel', label: 'Dig', src: 'assets/icon.svg' },
     { id: '01-default', label: 'Default' },
     { id: '02-editor', label: 'Editor' },
     { id: '03-orbit', label: 'Orbit' },

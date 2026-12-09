@@ -228,3 +228,11 @@ test('Dig: album achievements', () => {
   assert.equal(list[0].tier, 'silver');
   assert.equal(list[0].cover, 'a.jpg');
 });
+
+test('Dig: the Wikipedia article of an album', () => {
+  const r = [{ title: 'Damso' }, { title: 'QALF (film)' }, { title: 'QALF (album)' }, { title: 'QALF' }];
+  assert.equal(L.pickWikiArticle(r, 'QALF'), 'QALF (album)');
+  assert.equal(L.pickWikiArticle([{ title: 'Ipséité' }], 'Ipséité (Deluxe Edition)'), 'Ipséité');
+  assert.equal(L.pickWikiArticle([{ title: 'Damso' }, { title: 'Song (single)' }], 'Feu'), null);
+  assert.equal(L.pickWikiArticle([], ''), null);
+});

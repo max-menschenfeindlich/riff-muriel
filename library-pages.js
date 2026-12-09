@@ -401,7 +401,22 @@
       .sort((x, y) => y.secs - x.secs);
   }
 
+  // Dig: the Wikipedia article of an album, from a search's results: one whose title is the album's name
+  // (allowing "(album)", "(album de X)", "(X album)"); none when only unrelated pages came back
+  function pickWikiArticle(results, albumTitle) {
+    const want = fold(String(albumTitle || '').replace(/\s*[([](?:deluxe|remaster(?:ed)?|expanded|bonus)[^)\]]*[)\]]\s*$/i, ''));
+    if (!want) return null;
+    for (const r of list(results)) {
+      const t = String((r && r.title) || '');
+      const base = fold(t.replace(/\s*\([^)]*\)\s*$/, ''));
+      const note = (t.match(/\(([^)]*)\)\s*$/) || [])[1] || '';
+      if (base === want && (!note || /album|disque|record|ep\b|mixtape/i.test(note))) return t;
+    }
+    return null;
+  }
+
   const api = {
+    pickWikiArticle,
     ALBUM_TIERS, albumKey, albumTier, albumAchievements,
     parseSpotifyCsv,
     pickReleases,

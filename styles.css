@@ -9214,3 +9214,39 @@ body.cd3d-on #cover-container { display: none !important; }
 .dig-col-bar i { display: block; height: 100%; border-radius: inherit; background: var(--md-sys-color-primary); }
 .dig-col-empty { color: var(--md-sys-color-on-surface-variant); }
 @media (max-width: 520px) { .dig-col { padding: 0; } .dig-col-panel { border-radius: 0; max-height: 100%; height: 100%; } .dig-col-tiers { grid-template-columns: 1fr; } }
+.dig-col-panel { position: relative; }
+.dig-col-head { gap: 12px; }
+.dig-col-tabs { display: flex; gap: 6px; margin-right: auto; margin-left: 12px; }
+.dig-col-tab { border: 0; border-radius: 999px; padding: 7px 14px; background: transparent; color: var(--md-sys-color-on-surface-variant); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.dig-col-tab.active { background: var(--md-sys-color-secondary-container, #2b2930); color: var(--md-sys-color-on-secondary-container, #fff); }
+.dig-col-tab:focus-visible, .dig-cd:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.dig-col-hint { color: var(--md-sys-color-on-surface-variant); font-size: 13px; margin: 0 0 14px; }
+.dig-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 26px 16px; padding-bottom: 8px; }
+.dig-cd { border: 0; background: none; padding: 0 0 10px; color: inherit; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+  border-bottom: 6px solid color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent); }
+.dig-cd b { font-size: 13px; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dig-cd > span:last-child { font-size: 12px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dig-cd-case { position: relative; display: block; aspect-ratio: 142 / 125; border-radius: 4px; overflow: hidden; background: #1b2a45;
+  box-shadow: 0 10px 18px -8px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.18); transition: transform .2s ease; }
+.dig-cd-case img { position: absolute; top: 3%; bottom: 3%; left: 9%; width: 89%; height: 94%; object-fit: cover; }
+.dig-cd-case::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 7%; background: linear-gradient(90deg, #0d0f12, #2a2e35); z-index: 1; }
+.dig-cd-case:not([class*="dig-tier-"])::after { content: ""; position: absolute; inset: 0; z-index: 2; background: linear-gradient(125deg, rgba(255,255,255,.28), rgba(255,255,255,0) 38%, rgba(255,255,255,0) 70%, rgba(255,255,255,.12)); pointer-events: none; }
+.dig-cd:hover .dig-cd-case { transform: translateY(-4px) rotate(-1deg); }
+@media (prefers-reduced-motion: reduce) { .dig-cd:hover .dig-cd-case { transform: none; } }
+.dig-cdview { position: absolute; inset: 0; z-index: 5; background: var(--md-sys-color-surface-container, #1d1b20); display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; padding: 16px; }
+.dig-cdview-stage { display: flex; flex-direction: column; min-height: 0; }
+.dig-cdview-3d { flex: 1; min-height: 260px; cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center; color: var(--md-sys-color-on-surface-variant); }
+.dig-cdview-3d canvas { width: 100% !important; height: 100% !important; display: block; }
+.dig-cdview-actions { display: flex; gap: 10px; justify-content: center; padding: 8px 0; }
+.dig-cdview-info { overflow: auto; padding: 6px 6px 16px; }
+.dig-cdview-info h3 { margin: 6px 0 2px; font-size: calc(20px * var(--font-scale, 1)); }
+.dig-cdview-info p { margin: 0 0 4px; color: var(--md-sys-color-on-surface-variant); }
+.dig-cdview-mins { font-size: 13px; margin-bottom: 12px !important; }
+.dig-cdview-tracks ol { margin: 0; padding-left: 26px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.dig-cdview-tracks li span { margin-right: 8px; }
+.dig-cdview-tracks li small { color: var(--md-sys-color-on-surface-variant); }
+.dig-cdview-wiki { margin-top: 14px; }
+@media (max-width: 720px) { .dig-cdview { grid-template-columns: 1fr; grid-template-rows: minmax(300px, 55%) 1fr; overflow: auto; } }
+.dig-col-panel.viewing { height: min(88vh, 900px); }
+.dig-col-panel.viewing .dig-col-body, .dig-col-panel.viewing .dig-col-tabs, .dig-col-panel.viewing .dig-col-head h2 { visibility: hidden; }
+.dig-cdview { top: 56px; }

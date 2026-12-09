@@ -106,8 +106,11 @@
 
   // ---------- the shelf ----------
   let overlay = null;
+  let tab = 'cds';
   function draw() {
     if (!overlay) return;
+    overlay.querySelectorAll('.dig-col-tab').forEach((b) => { const on = b.dataset.tab === tab; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
+    if (tab === 'cds') { drawShelf(); return; }
     const list = cache;
     const count = (t) => list.filter((a) => a.tier === t).length;
     const body = overlay.querySelector('.dig-col-body');
@@ -137,20 +140,232 @@
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', I18n.T('Collection'));
-    overlay.innerHTML = `<div class="dig-col-panel"><div class="dig-col-head"><h2>${esc(I18n.T('Collection'))}</h2><button type="button" class="btn-icon-pill dig-col-close" aria-label="${esc(I18n.T('Close'))}">✕</button></div><div class="dig-col-body"></div></div>`;
+    overlay.innerHTML = `<div class="dig-col-panel"><div class="dig-col-head"><h2>${esc(I18n.T('Collection'))}</h2>
+      <div class="dig-col-tabs" role="tablist"><button type="button" role="tab" class="dig-col-tab" data-tab="cds">${esc(I18n.T('My CDs'))}</button><button type="button" role="tab" class="dig-col-tab" data-tab="ach">${esc(I18n.T('Achievements'))}</button></div>
+      <button type="button" class="btn-icon-pill dig-col-close" aria-label="${esc(I18n.T('Close'))}">✕</button></div><div class="dig-col-body"></div></div>`;
     document.body.appendChild(overlay);
-    overlay.addEventListener('click', (e) => { if (e.target === overlay || e.target.closest('.dig-col-close')) close(); });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay || e.target.closest('.dig-col-close')) { close(); return; }
+      const t = e.target.closest('.dig-col-tab');
+      if (t) { tab = t.dataset.tab; draw(); return; }
+      const cd = e.target.closest('.dig-cd');
+      if (cd && cache[+cd.dataset.i]) viewCd(cache[+cd.dataset.i]);
+    });
     document.addEventListener('keydown', onKey);
     draw();
     overlay.querySelector('.dig-col-close').focus();
   }
   function close() {
+    if (viewer) { closeViewer(); return; } // Escape / ✕ in the 3D view goes back to the shelf first
     if (!overlay) return;
     overlay.remove();
     overlay = null;
     document.removeEventListener('keydown', onKey);
   }
   const onKey = (e) => { if (e.key === 'Escape') close(); };
+
+  // ---------- My CDs: the albums you listen to, as jewel cases on a shelf ----------
+  function drawShelf() {
+    const body = overlay.querySelector('.dig-col-body');
+    if (!cache.length) { body.innerHTML = `<p class="dig-col-empty">${esc(I18n.T('Listen to albums to fill your collection. Songs count when they have an album name (Edit info can add one).'))}</p>`; return; }
+    body.innerHTML = `<p class="dig-col-hint">${esc(I18n.Tf('{0} CDs · tap one to hold it in 3D, turn it over for its tracklist', cache.length))}</p>
+      <div class="dig-shelf">${cache.slice(0, 300).map((a, i) => `
+        <button type="button" class="dig-cd" data-i="${i}" aria-label="${esc(`${a.title}, ${a.artist}`)}">
+          <span class="dig-cd-case${a.tier ? ` dig-tier-${a.tier}` : ''}">${safeUrl(a.cover) ? `<img src="${esc(safeUrl(a.cover))}" alt="" loading="lazy">` : ''}</span>
+          <b>${esc(a.title)}</b><span>${esc(a.artist)}</span>
+        </button>`).join('')}</div>`;
+  }
+
+  // ---------- one CD in 3D: the case turns in your hand, its back has the tracklist ----------
+  const BASE = () => { const C = window.MurielCore; return C && C.state && C.state.serverPort ? `http://127.0.0.1:${C.state.serverPort}` : ''; };
+  function loadThree() {
+    if (window.THREE && window.THREE_ADDONS) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const old = document.querySelector('script[data-cd3d]') || [...document.scripts].find((x) => /cd3d\.bundle\.js$/.test(x.src));
+      if (old) { old.addEventListener('load', resolve); old.addEventListener('error', reject); if (window.THREE) resolve(); return; }
+      const sc = document.createElement('script');
+      sc.src = 'assets/cd3d/cd3d.bundle.js';
+      sc.dataset.cd3d = '1';
+      sc.onload = resolve;
+      sc.onerror = reject;
+      document.head.appendChild(sc);
+    });
+  }
+  // the album's songs (iTunes, like the album pages) and its Wikipedia page when there is one
+  async function albumInfo(a) {
+    const info = { tracks: [], year: '', cover: a.cover, wiki: null };
+    const base = BASE();
+    if (base) {
+      try {
+        const q = new URLSearchParams({ q: `${a.title} ${a.artist}` });
+        const found = await (await fetch(`${base}/api/albums/search?${q}`)).json();
+        const al = found && found.success ? Lib.pickTrackAlbum(found.albums, { artist: a.artist, album: a.title }) : null;
+        const tq = new URLSearchParams({ id: (al && al.id) || '', title: (al && al.title) || a.title, artist: (al && al.artist) || a.artist });
+        const data = await (await fetch(`${base}/api/album-tracks?${tq}`)).json();
+        if (data && data.success && Array.isArray(data.tracks)) info.tracks = data.tracks.slice(0, 40).map((t) => ({ title: String(t.title || ''), duration: Number(t.duration) || 0 }));
+        info.year = (data && data.album && data.album.year) || (al && al.year) || '';
+        info.cover = (data && data.album && data.album.cover) || (al && al.cover) || a.cover;
+      } catch (e) {}
+    }
+    const langs = [...new Set([String((window.MurielI18n && window.MurielI18n.lang) || navigator.language || 'en').slice(0, 2).toLowerCase(), 'en'])];
+    for (const lang of langs) {
+      if (!/^[a-z]{2}$/.test(lang)) continue;
+      try {
+        const q = new URLSearchParams({ action: 'query', list: 'search', srsearch: `${a.title} ${a.artist}`, srlimit: '8', format: 'json', origin: '*' });
+        const r = await (await fetch(`https://${lang}.wikipedia.org/w/api.php?${q}`)).json();
+        const title = Lib.pickWikiArticle(r && r.query && r.query.search, a.title);
+        if (title) { info.wiki = `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`; break; }
+      } catch (e) {}
+    }
+    return info;
+  }
+  const mmss = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
+  // the back insert: title, the numbered tracklist, a barcode; drawn on a canvas for the 3D case
+  function backPicture(a, info) {
+    const W = 1100, H = 1000;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const bg = g.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#0B1E3F'); bg.addColorStop(1, '#13325f');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#2EC4B6'; g.fillRect(0, 0, 70, H); // the spine strip
+    g.save(); g.translate(48, H - 40); g.rotate(-Math.PI / 2); g.fillStyle = '#0B1E3F'; g.font = '700 34px system-ui, sans-serif';
+    g.fillText(`${a.artist} — ${a.title}`.slice(0, 60), 0, 0); g.restore();
+    const fit = (text, max) => { let t = String(text); while (t.length > 1 && g.measureText(t).width > max) t = t.slice(0, -2) + '…'; return t; };
+    g.fillStyle = '#EAF2FF'; g.font = '700 54px system-ui, sans-serif';
+    g.fillText(fit(a.title, W - 180), 110, 110);
+    g.fillStyle = '#9fb3d1'; g.font = '500 34px system-ui, sans-serif';
+    g.fillText(fit([a.artist, info.year].filter(Boolean).join(' · '), W - 180), 110, 160);
+    const list = info.tracks.length ? info.tracks : [];
+    const cols = list.length > 14 ? 2 : 1;
+    const per = Math.ceil(list.length / cols) || 1;
+    const lineH = Math.min(46, Math.floor(640 / per));
+    g.font = `500 ${Math.max(20, lineH - 14)}px system-ui, sans-serif`;
+    list.forEach((t, i) => {
+      const col = Math.floor(i / per), row = i % per;
+      const x = 110 + col * ((W - 160) / cols), y = 240 + row * lineH;
+      const w = (W - 180) / cols - 20;
+      g.fillStyle = '#2EC4B6'; g.fillText(String(i + 1).padStart(2, '0'), x, y);
+      g.fillStyle = '#EAF2FF'; g.fillText(fit(t.title, w - 150), x + 56, y);
+      g.fillStyle = '#9fb3d1'; const d = mmss(t.duration); g.fillText(d, x + w - g.measureText(d).width, y);
+    });
+    if (!list.length) { g.fillStyle = '#9fb3d1'; g.font = '500 32px system-ui, sans-serif'; g.fillText(I18n.T('Tracklist not found'), 110, 260); }
+    // barcode + logo
+    g.fillStyle = '#EAF2FF'; g.fillRect(W - 300, H - 150, 220, 100);
+    g.fillStyle = '#0B1E3F';
+    let x = W - 290; let seed = [...a.key].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
+    while (x < W - 92) { seed = (seed * 1103515245 + 12345) >>> 0; const w = 2 + (seed % 5); g.fillRect(x, H - 140, w, 80); x += w + 2 + ((seed >> 8) % 4); }
+    g.fillStyle = '#EAF2FF'; g.font = '700 44px system-ui, sans-serif'; g.fillText('dig', 110, H - 70);
+    return c;
+  }
+
+  let viewer = null; // { el, renderer, raf, ro, controls, dispose }
+  function closeViewer() {
+    if (!viewer) return;
+    viewer.dispose();
+    viewer.el.remove();
+    viewer = null;
+    if (overlay) overlay.querySelector('.dig-col-panel').classList.remove('viewing');
+  }
+  async function viewCd(a) {
+    closeViewer();
+    const el = document.createElement('div');
+    el.className = 'dig-cdview';
+    el.innerHTML = `<div class="dig-cdview-stage"><div class="dig-cdview-3d" aria-label="${esc(I18n.Tf('{0}, in 3D', a.title))}"></div>
+        <div class="dig-cdview-actions"><button type="button" class="btn-pill-primary dig-cd-flip">${esc(I18n.T('Turn over'))}</button><button type="button" class="btn-outline-pill dig-cd-back">${esc(I18n.T('Back to the shelf'))}</button></div></div>
+      <div class="dig-cdview-info"><h3>${esc(a.title)}</h3><p>${esc(a.artist)}</p><p class="dig-cdview-mins">${esc(I18n.Tf('{0} min listened', a.minutes.toLocaleString()))}${a.tier ? ` · ${esc(I18n.T(TIER_NAME[a.tier]))}` : ''}</p><div class="dig-cdview-tracks">${esc(I18n.T('Loading…'))}</div><div class="dig-cdview-wiki"></div></div>`;
+    overlay.querySelector('.dig-col-panel').appendChild(el);
+    overlay.querySelector('.dig-col-panel').classList.add('viewing');
+    const state = { flip: 0, target: 0, alive: true };
+    viewer = { el, dispose: () => { state.alive = false; } };
+    el.querySelector('.dig-cd-back').addEventListener('click', closeViewer);
+    el.querySelector('.dig-cd-flip').addEventListener('click', () => { state.target += Math.PI; });
+
+    const infoP = albumInfo(a);
+    infoP.then((info) => {
+      if (!state.alive) return;
+      const box = el.querySelector('.dig-cdview-tracks');
+      box.innerHTML = info.tracks.length ? `<ol>${info.tracks.map((t) => `<li><span>${esc(t.title)}</span><small>${esc(mmss(t.duration))}</small></li>`).join('')}</ol>` : `<p>${esc(I18n.T('Tracklist not found'))}</p>`;
+      const w = el.querySelector('.dig-cdview-wiki');
+      if (info.wiki) {
+        w.innerHTML = `<button type="button" class="btn-outline-pill">${esc(I18n.T('Read on Wikipedia'))}</button>`;
+        w.firstChild.addEventListener('click', () => { if (window.electronAPI && window.electronAPI.openExternal) window.electronAPI.openExternal(info.wiki); else window.open(info.wiki, '_blank'); });
+      }
+    });
+
+    try { await loadThree(); } catch (e) { el.querySelector('.dig-cdview-3d').textContent = I18n.T("Couldn't load the 3D view"); return; }
+    if (!state.alive) return;
+    const THREE = window.THREE, { OrbitControls, RoundedBoxGeometry, RoomEnvironment } = window.THREE_ADDONS;
+    const mount = el.querySelector('.dig-cdview-3d');
+    let renderer;
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch (e) { mount.textContent = I18n.T("This device can't show 3D"); return; }
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    mount.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+    camera.position.set(0.4, 0.3, 4.2);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(2, 3, 4); scene.add(sun);
+
+    // a jewel case: clear plastic shell, the cover behind its front, the back insert behind its back
+    const CW = 1.42, CH = 1.25, CT = 0.1;
+    const caseG = new THREE.Group();
+    const shell = new THREE.Mesh(new RoundedBoxGeometry(CW, CH, CT, 4, 0.02), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.22, clearcoat: 1, side: THREE.DoubleSide }));
+    caseG.add(shell);
+    const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.1, CH, CT * 1.02), new THREE.MeshStandardMaterial({ color: 0x111418, roughness: 0.5 }));
+    hinge.position.x = -CW / 2 + 0.05; caseG.add(hinge);
+    const loader = new THREE.TextureLoader();
+    const frontMat = new THREE.MeshStandardMaterial({ color: 0x1b2a45, roughness: 0.55 });
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(CH - 0.04, CH - 0.04), frontMat);
+    front.position.set(0.05, 0, CT / 2 - 0.012); caseG.add(front);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.006, 96), new THREE.MeshStandardMaterial({ color: 0xd9dde4, metalness: 0.9, roughness: 0.15 }));
+    disc.rotation.x = Math.PI / 2; disc.position.set(0.05, 0, 0); caseG.add(disc);
+    const backMat = new THREE.MeshStandardMaterial({ color: 0x0B1E3F, roughness: 0.6 });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(CW - 0.02, CH - 0.04), backMat);
+    back.rotation.y = Math.PI; back.position.z = -CT / 2 + 0.012; caseG.add(back);
+    scene.add(caseG);
+    const setTex = (mat, tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true; };
+    // the cover, in its earned finish; as bytes first so WebGL may read it (the phone's fetch has no CORS)
+    (async () => {
+      let src = a.cover;
+      try { const b = await (await fetch(src)).blob(); src = URL.createObjectURL(b); } catch (e) {}
+      if (a.tier) src = await tint(src, a.tier);
+      loader.load(src, (t) => { if (state.alive) setTex(frontMat, t); });
+    })();
+    infoP.then((info) => { if (state.alive) setTex(backMat, new THREE.CanvasTexture(backPicture(a, info))); });
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.minDistance = 2.6; controls.maxDistance = 6;
+    controls.autoRotate = true; controls.autoRotateSpeed = 1.2;
+    controls.addEventListener('start', () => { controls.autoRotate = false; });
+    const size = () => { const r = mount.getBoundingClientRect(); const w = Math.max(1, r.width), h = Math.max(1, r.height); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+    const ro = new ResizeObserver(size); ro.observe(mount); size();
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) controls.autoRotate = false;
+    const loop = () => {
+      if (!state.alive) return;
+      state.flip += (state.target - state.flip) * (reduce ? 1 : 0.12);
+      caseG.rotation.y = state.flip;
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(loop);
+    };
+    loop();
+    viewer.dispose = () => {
+      state.alive = false;
+      ro.disconnect();
+      controls.dispose();
+      scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+      pmrem.dispose();
+      renderer.dispose();
+    };
+  }
 
   window.addEventListener('muriel:track', () => setTimeout(dressNowPlaying, 0));
   setTimeout(() => check(true), 4000);
