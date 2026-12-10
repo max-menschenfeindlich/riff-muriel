@@ -61,3 +61,24 @@ test('parseArtistPage keeps the albums it lists, to open', () => {
   assert.deepStrictEqual(p.releases, ['Dark Angels']);
   assert.deepStrictEqual(p.albums, [{ id: 'MPREb_dark', title: 'Dark Angels', artist: 'SpaceGhostPurrp', year: '2012', cover: 'https://x/c=w544-h544', source: 'ytm' }]);
 });
+
+test('Dig: parseAlbumResults reads the Albums search rows', () => {
+  const { parseAlbumResults } = require('../ytm-artist');
+  const albumRow = (id, title, runs) => ({ musicResponsiveListItemRenderer: {
+    navigationEndpoint: { browseEndpoint: { browseId: id } },
+    thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: 'https://x/c=w60-h60-l90-rj' }, { url: 'https://x/c=w120-h120-l90-rj' }] } } },
+    flexColumns: [
+      { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [run(title)] } } },
+      { musicResponsiveListItemFlexColumnRenderer: { text: { runs } } },
+    ],
+  } });
+  const json = { contents: { s: [
+    albumRow('MPREb_yeezus', 'Yeezus', [run('Album'), run(' • '), run('Kanye West', 'UC' + 'k'.repeat(22)), run(' • '), run('2013')]),
+    albumRow('MPREb_ep', 'Some EP', [run('EP'), run(' • '), run('Someone'), run(' • '), run('2020')]),
+    albumRow('UCnotanalbum', 'Kanye West', [run('Artist')]),
+  ] } };
+  assert.deepStrictEqual(parseAlbumResults(json), [
+    { id: 'MPREb_yeezus', title: 'Yeezus', artist: 'Kanye West', year: '2013', cover: 'https://x/c=w544-h544', type: 'Album', source: 'ytm' },
+    { id: 'MPREb_ep', title: 'Some EP', artist: 'Someone', year: '2020', cover: 'https://x/c=w544-h544', type: 'EP', source: 'ytm' },
+  ]);
+});

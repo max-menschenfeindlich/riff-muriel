@@ -212,6 +212,23 @@ function parseArtistResults(json) {
   }).filter(Boolean);
 }
 
+// Dig: a search with the "Albums" filter: [{ id (MPRE…), title, artist, year, cover, type, source: 'ytm' }]
+function parseAlbumResults(json) {
+  return findAll(json && json.contents, 'musicResponsiveListItemRenderer').map((r) => {
+    const id = String((r.navigationEndpoint && r.navigationEndpoint.browseEndpoint && r.navigationEndpoint.browseEndpoint.browseId) || '');
+    if (!/^MPRE/.test(id)) return null;
+    const col = (i) => (r.flexColumns && r.flexColumns[i] && r.flexColumns[i].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[i].musicResponsiveListItemFlexColumnRenderer.text) || {};
+    const title = runsText(col(0));
+    if (!title) return null;
+    const runs = col(1).runs || [];
+    const kind = String((runs[0] && runs[0].text) || '').trim();
+    const by = artistRuns(runs)[0];
+    const year = (runsText(col(1)).match(/\b(?:19|20)\d{2}\b/) || [''])[0];
+    const artist = (by && by.name) || segments(runs).filter((x) => x !== year)[0] || '';
+    return { id, title, artist, year, cover: lastThumb(r.thumbnail).replace(/=w\d+-h\d+[^&]*$/, '=w544-h544'), type: /^(EP|Single)$/i.test(kind) ? kind : 'Album', source: 'ytm' };
+  }).filter(Boolean);
+}
+
 // who a video is credited to on YouTube Music (the uploader, for an ordinary upload)
 function parseWatchArtists(json, videoId) {
   const v = findAll(json, 'playlistPanelVideoRenderer').find((p) => p.videoId === videoId);
@@ -234,4 +251,4 @@ function sharedTitles(a, b) {
   return new Set((b || []).map(titleKey).filter((k) => have.has(k))).size;
 }
 
-module.exports = { findSongAlbum, parseAlbumPage, CHANNEL_ID, VIDEO_ID, channelId, nameKey, artistRuns, explicitBadge, parseSongRows, parseArtistPage, parseArtistResults, parseWatchArtists, pickArtist, sharedTitles };
+module.exports = { findSongAlbum, parseAlbumPage, parseAlbumResults, CHANNEL_ID, VIDEO_ID, channelId, nameKey, artistRuns, explicitBadge, parseSongRows, parseArtistPage, parseArtistResults, parseWatchArtists, pickArtist, sharedTitles };

@@ -227,6 +227,12 @@ test('Dig: album achievements', () => {
   assert.equal(list[0].minutes, 600);
   assert.equal(list[0].tier, 'silver');
   assert.equal(list[0].cover, 'a.jpg');
+  // Dig: plays, songs and the songs' keys, for the shelf's filters and the case's tracklist
+  const played = L.albumAchievements([
+    { album: 'A', artist: 'X', secs: 600, plays: 3, key: 'soundcloud:1' },
+    { album: 'A', artist: 'X', secs: 600, plays: 1, key: 'soundcloud:2' },
+  ]);
+  assert.deepEqual([played[0].plays, played[0].songs, played[0].keys], [4, 2, ['soundcloud:1', 'soundcloud:2']]);
 });
 
 test('Dig: the Wikipedia article of an album', () => {

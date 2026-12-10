@@ -31,6 +31,8 @@
       album: (s.raw && s.raw.al) || known.get(s.key) || '',
       artist: (s.raw && s.raw.a) || s.artist,
       secs: s.secs,
+      plays: s.plays,
+      key: s.key,
       cover: (s.raw && s.raw.th) || '',
     })));
   }
@@ -146,6 +148,8 @@
     document.body.appendChild(overlay);
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay || e.target.closest('.dig-col-close')) { close(); return; }
+      const f = e.target.closest('.dig-cd-filter');
+      if (f) { shelfFilter = f.dataset.filter; try { localStorage.setItem(FILTER_KEY, shelfFilter); } catch (err) {} draw(); return; }
       const t = e.target.closest('.dig-col-tab');
       if (t) { tab = t.dataset.tab; draw(); return; }
       const cd = e.target.closest('.dig-cd');
@@ -165,11 +169,25 @@
   const onKey = (e) => { if (e.key === 'Escape') close(); };
 
   // ---------- My CDs: the albums you listen to, as jewel cases on a shelf ----------
+  // Dig: filters, so the albums played once don't bury the ones you come back to
+  const FILTER_KEY = 'dig_cd_filter';
+  const FILTERS = {
+    all: { label: 'All', keep: () => true },
+    replayed: { label: 'Played again', keep: (a) => (a.songs > 0 ? a.plays / a.songs : 0) >= 2 }, // each song twice on average
+    hour: { label: '1 h or more', keep: (a) => a.minutes >= 60 },
+    tier: { label: 'Unlocked covers', keep: (a) => !!a.tier },
+  };
+  let shelfFilter = (() => { try { return localStorage.getItem(FILTER_KEY) || 'all'; } catch (e) { return 'all'; } })();
   function drawShelf() {
     const body = overlay.querySelector('.dig-col-body');
     if (!cache.length) { body.innerHTML = `<p class="dig-col-empty">${esc(I18n.T('Listen to albums to fill your collection. Songs count when they have an album name (Edit info can add one).'))}</p>`; return; }
-    body.innerHTML = `<p class="dig-col-hint">${esc(I18n.Tf('{0} CDs · tap one to hold it in 3D, turn it over for its tracklist', cache.length))}</p>
-      <div class="dig-shelf">${cache.slice(0, 300).map((a, i) => `
+    if (!FILTERS[shelfFilter]) shelfFilter = 'all';
+    const shown = cache.map((a, i) => [a, i]).filter(([a]) => FILTERS[shelfFilter].keep(a));
+    const chips = Object.entries(FILTERS).map(([id, f]) => `<button type="button" class="dig-col-tab dig-cd-filter${id === shelfFilter ? ' active' : ''}" data-filter="${id}" aria-pressed="${id === shelfFilter}">${esc(I18n.T(f.label))}</button>`).join('');
+    body.innerHTML = `<div class="dig-col-filters" role="group" aria-label="${esc(I18n.T('Filter'))}">${chips}</div>
+      <p class="dig-col-hint">${esc(I18n.Tf('{0} CDs · tap one to hold it in 3D, turn it over for its tracklist', shown.length))}</p>
+      ${shown.length ? '' : `<p class="dig-col-empty">${esc(I18n.T('No CDs match this filter yet'))}</p>`}
+      <div class="dig-shelf">${shown.slice(0, 300).map(([a, i]) => `
         <button type="button" class="dig-cd" data-i="${i}" aria-label="${esc(`${a.title}, ${a.artist}`)}">
           <span class="dig-cd-case${a.tier ? ` dig-tier-${a.tier}` : ''}">${safeUrl(a.cover) ? `<img src="${esc(safeUrl(a.cover))}" alt="" loading="lazy">` : ''}</span>
           <b>${esc(a.title)}</b><span>${esc(a.artist)}</span>
@@ -191,21 +209,51 @@
       document.head.appendChild(sc);
     });
   }
-  // the album's songs (iTunes, like the album pages) and its Wikipedia page when there is one
+  // Dig: the album's songs from the app it was listened on (SoundCloud, YouTube Music; iTunes for the rest, then
+  // your own songs of it), with the titles you gave them (Edit info), and its Wikipedia page when there is one
+  const titleKey = (t) => Lib.albumKey(t, 'x').split('|')[0];
+  const sameTitle = (x, y) => { const p = titleKey(x), q = titleKey(y); return !!p && !!q && (p === q || p.startsWith(q) || q.startsWith(p)); };
+  function libraryTracks() {
+    const C = window.MurielCore;
+    const st = (C && C.state) || {};
+    return [...(st.favorites || []), ...(st.playlists || []).flatMap((p) => (p && p.tracks) || []), ...(st.history || [])].filter((t) => t && t.id && t.title);
+  }
   async function albumInfo(a) {
     const info = { tracks: [], year: '', cover: a.cover, wiki: null };
     const base = BASE();
+    const mine = libraryTracks();
+    const byKey = new Map(mine.map((t) => [`${t.platform || 'youtube'}:${t.id}`, t]));
+    const yours = (platform, t) => { const own = byKey.get(`${platform}:${t.id}`); return (own && own.title) || String(t.title || ''); };
+    // the platform most of the album was played from
+    const count = {};
+    for (const k of a.keys || []) { const p = String(k).split(':')[0]; count[p] = (count[p] || 0) + 1; }
+    const platform = Object.keys(count).sort((x, y) => count[y] - count[x])[0] || 'youtube';
+    const sources = [...(platform === 'soundcloud' ? [['soundcloud', 'sc']] : [['youtube', 'ytm']]), ['', '']];
     if (base) {
-      try {
-        const q = new URLSearchParams({ q: `${a.title} ${a.artist}` });
-        const found = await (await fetch(`${base}/api/albums/search?${q}`)).json();
-        const al = found && found.success ? Lib.pickTrackAlbum(found.albums, { artist: a.artist, album: a.title }) : null;
-        const tq = new URLSearchParams({ id: (al && al.id) || '', title: (al && al.title) || a.title, artist: (al && al.artist) || a.artist });
-        const data = await (await fetch(`${base}/api/album-tracks?${tq}`)).json();
-        if (data && data.success && Array.isArray(data.tracks)) info.tracks = data.tracks.slice(0, 40).map((t) => ({ title: String(t.title || ''), duration: Number(t.duration) || 0 }));
-        info.year = (data && data.album && data.album.year) || (al && al.year) || '';
-        info.cover = (data && data.album && data.album.cover) || (al && al.cover) || a.cover;
-      } catch (e) {}
+      for (const [plat, source] of sources) {
+        try {
+          const q = new URLSearchParams({ q: `${a.title} ${a.artist}` });
+          if (plat) q.set('platform', plat);
+          const found = await (await fetch(`${base}/api/albums/search?${q}`)).json();
+          const al = found && found.success ? Lib.pickTrackAlbum(found.albums, { artist: a.artist, album: a.title }) : null;
+          if (!al || !sameTitle(al.title, a.title)) continue;
+          const tq = new URLSearchParams({ id: al.id, title: al.title, artist: al.artist });
+          if (source) tq.set('source', source);
+          const data = await (await fetch(`${base}/api/album-tracks?${tq}`)).json();
+          if (!(data && data.success && Array.isArray(data.tracks) && data.tracks.length)) continue;
+          info.tracks = data.tracks.slice(0, 60).map((t) => ({ title: source ? yours(plat, t) : String(t.title || ''), duration: Number(t.duration) || Math.round((Number(t.durationMs) || 0) / 1000) }));
+          info.year = (data.album && data.album.year) || al.year || '';
+          info.cover = a.cover || (data.album && data.album.cover) || al.cover;
+          break;
+        } catch (e) {}
+      }
+    }
+    // found nowhere (an archive upload, a mixtape): the album's songs you have
+    if (!info.tracks.length) {
+      const seen = new Set();
+      info.tracks = mine.filter((t) => t.album && Lib.albumKey(t.album, t.artist) === a.key && !seen.has(Lib.songGroupKey(t.title, t.artist)) && seen.add(Lib.songGroupKey(t.title, t.artist)))
+        .sort((x, y) => (Number(x.no) || 999) - (Number(y.no) || 999))
+        .map((t) => ({ title: t.title, duration: Number(t.duration) || 0 }));
     }
     const langs = [...new Set([String((window.MurielI18n && window.MurielI18n.lang) || navigator.language || 'en').slice(0, 2).toLowerCase(), 'en'])];
     for (const lang of langs) {
@@ -219,23 +267,63 @@
     }
     return info;
   }
+  // Dig: the official back of the CD (Cover Art Archive, through MusicBrainz) when it had a physical release
+  async function officialBack(a) {
+    try {
+      const q = `release:"${a.title.replace(/"/g, '')}" AND artist:"${a.artist.replace(/"/g, '')}" AND format:CD`;
+      const r = await (await fetch(`https://musicbrainz.org/ws/2/release/?query=${encodeURIComponent(q)}&fmt=json&limit=5`)).json();
+      for (const rel of ((r && r.releases) || []).filter((x) => x && x.id && x.score >= 90 && sameTitle(x.title, a.title))) {
+        const res = await fetch(`https://coverartarchive.org/release/${rel.id}`);
+        if (!res.ok) continue;
+        const img = ((await res.json()).images || []).find((i) => i && i.back);
+        const url = img && ((img.thumbnails && (img.thumbnails['1200'] || img.thumbnails.large)) || img.image);
+        if (url) return String(url).replace(/^http:/, 'https:');
+      }
+    } catch (e) {}
+    return '';
+  }
+  // the cover's average colour, for a back made here
+  function coverColour(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas'); c.width = c.height = 16;
+          const g = c.getContext('2d'); g.drawImage(img, 0, 0, 16, 16);
+          const d = g.getImageData(0, 0, 16, 16).data;
+          let r = 0, gr = 0, b = 0;
+          for (let i = 0; i < d.length; i += 4) { r += d[i]; gr += d[i + 1]; b += d[i + 2]; }
+          const n = d.length / 4;
+          resolve([Math.round(r / n), Math.round(gr / n), Math.round(b / n)]);
+        } catch (e) { resolve(null); }
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
   const mmss = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
   // the back insert: title, the numbered tracklist, a barcode; drawn on a canvas for the 3D case
-  function backPicture(a, info) {
+  function backPicture(a, info, rgb) {
     const W = 1100, H = 1000;
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
     const g = c.getContext('2d');
+    // the cover's colour, with text that reads on it
+    const [r, gg, b] = rgb || [11, 30, 63];
+    const light = (0.299 * r + 0.587 * gg + 0.114 * b) > 150;
+    const ink = light ? '#111418' : '#F4F6FA', soft = light ? 'rgba(17,20,24,.65)' : 'rgba(244,246,250,.7)';
+    const shade = (k) => `rgb(${Math.round(r * k)},${Math.round(gg * k)},${Math.round(b * k)})`;
     const bg = g.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, '#0B1E3F'); bg.addColorStop(1, '#13325f');
+    bg.addColorStop(0, shade(1)); bg.addColorStop(1, shade(0.8));
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#2EC4B6'; g.fillRect(0, 0, 70, H); // the spine strip
-    g.save(); g.translate(48, H - 40); g.rotate(-Math.PI / 2); g.fillStyle = '#0B1E3F'; g.font = '700 34px system-ui, sans-serif';
+    g.fillStyle = shade(0.65); g.fillRect(0, 0, 70, H); // the spine strip
+    g.save(); g.translate(48, H - 40); g.rotate(-Math.PI / 2); g.fillStyle = ink; g.font = '700 34px system-ui, sans-serif';
     g.fillText(`${a.artist} — ${a.title}`.slice(0, 60), 0, 0); g.restore();
     const fit = (text, max) => { let t = String(text); while (t.length > 1 && g.measureText(t).width > max) t = t.slice(0, -2) + '…'; return t; };
-    g.fillStyle = '#EAF2FF'; g.font = '700 54px system-ui, sans-serif';
+    g.fillStyle = ink; g.font = '700 54px system-ui, sans-serif';
     g.fillText(fit(a.title, W - 180), 110, 110);
-    g.fillStyle = '#9fb3d1'; g.font = '500 34px system-ui, sans-serif';
+    g.fillStyle = soft; g.font = '500 34px system-ui, sans-serif';
     g.fillText(fit([a.artist, info.year].filter(Boolean).join(' · '), W - 180), 110, 160);
     const list = info.tracks.length ? info.tracks : [];
     const cols = list.length > 14 ? 2 : 1;
@@ -246,17 +334,17 @@
       const col = Math.floor(i / per), row = i % per;
       const x = 110 + col * ((W - 160) / cols), y = 240 + row * lineH;
       const w = (W - 180) / cols - 20;
-      g.fillStyle = '#2EC4B6'; g.fillText(String(i + 1).padStart(2, '0'), x, y);
-      g.fillStyle = '#EAF2FF'; g.fillText(fit(t.title, w - 150), x + 56, y);
-      g.fillStyle = '#9fb3d1'; const d = mmss(t.duration); g.fillText(d, x + w - g.measureText(d).width, y);
+      g.fillStyle = soft; g.fillText(String(i + 1).padStart(2, '0'), x, y);
+      g.fillStyle = ink; g.fillText(fit(t.title, w - 150), x + 56, y);
+      g.fillStyle = soft; const d = mmss(t.duration); g.fillText(d, x + w - g.measureText(d).width, y);
     });
-    if (!list.length) { g.fillStyle = '#9fb3d1'; g.font = '500 32px system-ui, sans-serif'; g.fillText(I18n.T('Tracklist not found'), 110, 260); }
+    if (!list.length) { g.fillStyle = soft; g.font = '500 32px system-ui, sans-serif'; g.fillText(I18n.T('Tracklist not found'), 110, 260); }
     // barcode + logo
-    g.fillStyle = '#EAF2FF'; g.fillRect(W - 300, H - 150, 220, 100);
-    g.fillStyle = '#0B1E3F';
+    g.fillStyle = '#FFFFFF'; g.fillRect(W - 300, H - 150, 220, 100);
+    g.fillStyle = '#111418';
     let x = W - 290; let seed = [...a.key].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
     while (x < W - 92) { seed = (seed * 1103515245 + 12345) >>> 0; const w = 2 + (seed % 5); g.fillRect(x, H - 140, w, 80); x += w + 2 + ((seed >> 8) % 4); }
-    g.fillStyle = '#EAF2FF'; g.font = '700 44px system-ui, sans-serif'; g.fillText('dig', 110, H - 70);
+    g.fillStyle = ink; g.font = '700 44px system-ui, sans-serif'; g.fillText('dig', 110, H - 70);
     return c;
   }
 
@@ -321,22 +409,32 @@
     const loader = new THREE.TextureLoader();
     const frontMat = new THREE.MeshStandardMaterial({ color: 0x1b2a45, roughness: 0.55 });
     const front = new THREE.Mesh(new THREE.PlaneGeometry(CH - 0.04, CH - 0.04), frontMat);
-    front.position.set(0.05, 0, CT / 2 - 0.012); caseG.add(front);
+    // on the shell's outside: the clear plastic in front of it only dulled the cover
+    front.position.set(0.05, 0, CT / 2 + 0.002); caseG.add(front);
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.006, 96), new THREE.MeshStandardMaterial({ color: 0xd9dde4, metalness: 0.9, roughness: 0.15 }));
     disc.rotation.x = Math.PI / 2; disc.position.set(0.05, 0, 0); caseG.add(disc);
     const backMat = new THREE.MeshStandardMaterial({ color: 0x0B1E3F, roughness: 0.6 });
     const back = new THREE.Mesh(new THREE.PlaneGeometry(CW - 0.02, CH - 0.04), backMat);
-    back.rotation.y = Math.PI; back.position.z = -CT / 2 + 0.012; caseG.add(back);
+    back.rotation.y = Math.PI; back.position.z = -CT / 2 - 0.002; caseG.add(back);
     scene.add(caseG);
     const setTex = (mat, tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true; };
     // the cover, in its earned finish; as bytes first so WebGL may read it (the phone's fetch has no CORS)
+    const asBlob = async (url) => { try { return URL.createObjectURL(await (await fetch(url)).blob()); } catch (e) { return url; } };
+    const plainCover = asBlob(a.cover);
     (async () => {
-      let src = a.cover;
-      try { const b = await (await fetch(src)).blob(); src = URL.createObjectURL(b); } catch (e) {}
+      let src = await plainCover;
       if (a.tier) src = await tint(src, a.tier);
       loader.load(src, (t) => { if (state.alive) setTex(frontMat, t); });
     })();
-    infoP.then((info) => { if (state.alive) setTex(backMat, new THREE.CanvasTexture(backPicture(a, info))); });
+    (async () => {
+      const scan = await officialBack(a);
+      if (scan && state.alive) {
+        const ok = await new Promise(async (resolve) => loader.load(await asBlob(scan), (t) => { if (state.alive) setTex(backMat, t); resolve(true); }, undefined, () => resolve(false)));
+        if (ok) return;
+      }
+      const [info, rgb] = await Promise.all([infoP, plainCover.then(coverColour)]);
+      if (state.alive) setTex(backMat, new THREE.CanvasTexture(backPicture(a, info, rgb)));
+    })();
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enablePan = false;

@@ -8049,15 +8049,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!container) return;
 
     try {
-      const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(query)}&platform=${state.platform}`);
-      const data = await res.json();
+      // the platform's own albums (YouTube Music, SoundCloud), then iTunes' for YouTube
+      const ask = (platform) => fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(query)}${platform ? `&platform=${platform}` : ''}`)
+        .then((r) => r.json()).then((d) => (d && d.success && Array.isArray(d.albums) ? d.albums : [])).catch(() => []);
+      const [own, itunes] = await Promise.all([ask(state.platform), state.platform === 'soundcloud' ? [] : ask('')]);
       if (state.searchToken !== token) return;
-      if (!data || !data.success || !Array.isArray(data.albums) || data.albums.length === 0) {
+      const albumKeyOf = (a) => `${String(a.title || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')}|${String(a.artist || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')}`;
+      const ownKeys = new Set(own.map(albumKeyOf));
+      const albums = [...own, ...itunes.filter((a) => !ownKeys.has(albumKeyOf(a)))].slice(0, 20);
+      if (albums.length === 0) {
         container.innerHTML = '';
         return;
       }
 
-      const albums = data.albums;
       container.innerHTML = `
         <div class="search-albums-section">
           <div class="section-sub-header">
@@ -8904,8 +8908,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       } catch (e) { return null; }
     };
     showToast(Tm('Looking for the album…'), 'info');
+    // Dig: a YouTube song: the album YouTube Music puts this very video on first (a search by name can land on
+    // another album of the artist's)
+    const songAlbum = async () => {
+      try {
+        const q = new URLSearchParams({ v: trackVideoId(track), title: track.title || '', artist });
+        const data = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/song-album?${q}`)).json();
+        return data && data.success && data.album ? { ...data.album, tracks: data.tracks } : null;
+      } catch (e) { return null; }
+    };
+    let album = trackVideoId(track) ? await songAlbum() : null;
+    if (album) { openAlbum(album); return; }
     let albums = track.album ? await ask(`${track.album} ${artist}`) : [];
-    let album = albums && Lib.pickTrackAlbum(albums, track);
+    album = albums && Lib.pickTrackAlbum(albums, track);
     if (!album) {
       const M = window.MurielLyricsMatch;
       const title = (M && M.parseForLyrics(track.title, track.artist).titles[0]) || track.title || '';
@@ -8913,15 +8928,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (bySong === null && albums === null) { showToast(Tm("Couldn't reach the album service"), 'error'); return; }
       album = Lib.pickTrackAlbum(bySong || [], track);
     }
-    if (!album) {
-      // Dig: YouTube Music knows albums iTunes doesn't (mixtapes, archive uploads): the album of this very video
-      try {
-        const q = new URLSearchParams({ v: trackVideoId(track), title: track.title || '', artist });
-        const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/song-album?${q}`);
-        const data = await res.json();
-        if (data && data.success && data.album) album = { ...data.album, tracks: data.tracks };
-      } catch (e) {}
-    }
+    // YouTube Music knows albums iTunes doesn't (mixtapes, archive uploads)
+    if (!album && !trackVideoId(track)) album = await songAlbum();
     if (!album) { showToast(Tm("Couldn't find this song's album"), 'info'); return; }
     openAlbum(album);
   }

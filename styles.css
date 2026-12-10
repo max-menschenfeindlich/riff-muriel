@@ -9220,6 +9220,7 @@ body.cd3d-on #cover-container { display: none !important; }
 .dig-col-tab { border: 0; border-radius: 999px; padding: 7px 14px; background: transparent; color: var(--md-sys-color-on-surface-variant); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .dig-col-tab.active { background: var(--md-sys-color-secondary-container, #2b2930); color: var(--md-sys-color-on-secondary-container, #fff); }
 .dig-col-tab:focus-visible, .dig-cd:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.dig-col-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .dig-col-hint { color: var(--md-sys-color-on-surface-variant); font-size: 13px; margin: 0 0 14px; }
 .dig-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 26px 16px; padding-bottom: 8px; }
 .dig-cd { border: 0; background: none; padding: 0 0 10px; color: inherit; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px;

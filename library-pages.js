@@ -392,8 +392,11 @@
       if (!s || !s.album || !(s.secs > 0)) continue;
       const k = albumKey(s.album, s.artist);
       if (!k.split('|')[0] || !k.split('|')[1]) continue;
-      const a = by.get(k) || { key: k, title: String(s.album).trim(), artist: artistGroupName(mainArtist(s.artist)), cover: '', secs: 0, best: 0 };
+      const a = by.get(k) || { key: k, title: String(s.album).trim(), artist: artistGroupName(mainArtist(s.artist)), cover: '', secs: 0, best: 0, plays: 0, songs: 0, keys: [] };
       a.secs += s.secs;
+      a.plays += Number(s.plays) || 0;
+      a.songs += 1;
+      if (s.key) a.keys.push(String(s.key));
       if (s.cover && s.secs > a.best) { a.best = s.secs; a.cover = s.cover; } // the most played song's picture
       by.set(k, a);
     }

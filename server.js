@@ -1870,6 +1870,7 @@ const YTM_SONGS_PARAMS = 'EgWKAQIIAWoMEA4QChADEAQQCRAF';
 // filter answers "No results" for every query; the official music videos are the next best thing.
 const YTM_VIDEOS_PARAMS = 'EgWKAQIQAWoMEAUQEBAEEBUQChAR';
 const YTM_ARTISTS_PARAMS = 'EgWKAQIgAWoMEA4QChADEAQQCRAF';
+const YTM_ALBUMS_PARAMS = 'EgWKAQIYAWoMEA4QChADEAQQCRAF';
 const YTM_CLIENT_VERSION = '1.20250101.01.00';
 let ytmFailUntil = 0;
 let ytmFailCount = 0;
@@ -5444,6 +5445,18 @@ async function handleAlbumSearch(req, res, parsedUrl) {
     return res.end(JSON.stringify({ success: true, albums }));
   }
 
+  // Dig: searching YouTube / YouTube Music shows YouTube Music's albums (the app adds iTunes' after them)
+  if (q && (parsedUrl.query.platform === 'youtube' || parsedUrl.query.platform === 'ytmusic')) {
+    const key = `ytm-search:${q.toLowerCase()}`;
+    let albums = getAlbumCache(key);
+    if (!albums) {
+      albums = await ytmSearchRequest(q, YTM_ALBUMS_PARAMS).then((j) => ytmArtist.parseAlbumResults(j).slice(0, 12)).catch(() => null);
+      if (albums && albums.length) setAlbumCache(key, albums);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ success: !!albums, albums: albums || [] }));
+  }
+
   if (!q) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ success: true, albums: [] }));
@@ -5523,9 +5536,13 @@ async function handleAlbumSearch(req, res, parsedUrl) {
     const albums = [];
     const seen = new Set();
     const normalize = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    const spaced = (s) => ` ${(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+    // Dig: albums holding a song the query names ("On Sight Kanye West" is on Yeezus)
+    const songAlbums = new Set();
 
     for (const item of results) {
       if (!item || item.collectionId == null) continue;
+      if (item.wrapperType === 'track' && item.trackName && spaced(cleanQ).includes(spaced(item.trackName.replace(/\s*[([].*?[)\]]/g, '')))) songAlbums.add(String(item.collectionId));
       const name = item.collectionName || '';
       if (/\s-\s*Single$/i.test(name)) continue;
       const trackCount = item.trackCount || 0;
@@ -5556,7 +5573,9 @@ async function handleAlbumSearch(req, res, parsedUrl) {
         else if (artist.includes(w)) score += 10;
       }
       if (title === cleanQ.toLowerCase() || full === cleanQ.toLowerCase()) score += 50;
-      else if (full.includes(cleanQ.toLowerCase()) || cleanQ.toLowerCase().includes(title)) score += 25;
+      // whole words: "ye" is not in "kanye"
+      else if (spaced(full).includes(spaced(cleanQ)) || spaced(cleanQ).includes(spaced(title))) score += 25;
+      if (songAlbums.has(album.id)) score += 40;
       return score;
     };
 
