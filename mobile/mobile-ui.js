@@ -35,9 +35,26 @@
 
   // tapping the mini player (but not its buttons) opens the sheet
   playbar.addEventListener('click', (e) => {
-    if (document.body.classList.contains('np-open')) return;
+    if (document.body.classList.contains('np-open') || playbar.dataset.swiped) return;
     if (e.target.closest('button, input, .scrubber-track-container')) return;
     openSheet();
+  });
+
+  // swipe the mini player left / right for the next / previous song (like Spotify's)
+  let swipeX = null, swipeY = 0;
+  playbar.addEventListener('touchstart', (e) => {
+    if (document.body.classList.contains('np-open') || e.target.closest('button, input')) { swipeX = null; return; }
+    swipeX = e.touches[0].clientX; swipeY = e.touches[0].clientY;
+  }, { passive: true });
+  playbar.addEventListener('touchend', (e) => {
+    if (swipeX === null) return;
+    const dx = e.changedTouches[0].clientX - swipeX, dy = e.changedTouches[0].clientY - swipeY;
+    swipeX = null;
+    if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx)) return;
+    playbar.dataset.swiped = '1'; // the click that follows the swipe must not open the sheet
+    setTimeout(() => { delete playbar.dataset.swiped; }, 400);
+    const btn = document.getElementById(dx < 0 ? 'btn-next' : 'btn-prev');
+    if (btn) btn.click();
   });
 
   // swipe down on the sheet's top area to close it

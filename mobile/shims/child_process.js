@@ -106,7 +106,8 @@ async function fetchAll(urls, headers, signal) {
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, urls.length) }, worker));
+  // 6 at once: a 4-5 MB song arrives in one round trip, the first song starts sooner
+  await Promise.all(Array.from({ length: Math.min(6, urls.length) }, worker));
   return parts;
 }
 

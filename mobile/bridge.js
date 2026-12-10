@@ -94,6 +94,8 @@ async function start() {
   await fs.init();
   server = require('../server.js');
   server.startServer(PORT);
+  // ready for the first song before it is pressed
+  setTimeout(() => { try { require('./extract').warm(); } catch (e) {} }, 1500);
 }
 
 function call(url, init = {}) {

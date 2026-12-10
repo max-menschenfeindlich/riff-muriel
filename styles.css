@@ -9261,3 +9261,24 @@ body.cd3d-on #cover-container { display: none !important; }
 /* Edit info: the picked audio file */
 .rename-track-file-name { font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 .rename-track-file-name:empty { display: none; }
+
+/* Dig: the queue, Spotify-like sections */
+.queue-section-head { font-weight: 700; font-size: calc(14px * var(--font-scale, 1)); margin: 14px 4px 6px; color: var(--md-sys-color-on-surface); }
+.queue-section-head:first-child { margin-top: 4px; }
+.queue-row { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-radius: 12px; cursor: pointer; background: var(--md-sys-color-surface-container-solid, transparent); }
+.queue-row:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface-solid, #fff) 6%, transparent); }
+.queue-row.is-current .queue-row-title { color: var(--md-sys-color-primary); }
+.queue-row.is-dragging { position: relative; z-index: 5; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: none; }
+.queue-row-art { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: 0 0 auto; }
+.queue-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.queue-row-title, .queue-row-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-row-artist { font-size: .85em; color: var(--md-sys-color-on-surface-variant); }
+.queue-row-handle { display: flex; padding: 10px 6px; color: var(--md-sys-color-on-surface-variant); cursor: grab; touch-action: none; }
+.queue-more { padding: 10px 4px; color: var(--md-sys-color-on-surface-variant); font-size: .9em; }
+
+/* Dig: downloads (phone) */
+.is-offline { color: var(--md-sys-color-primary) !important; border-color: var(--md-sys-color-primary) !important; }
+.offline-lists { display: flex; flex-direction: column; gap: 4px; margin: 0 0 14px; }
+.offline-list-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 12px; border: none; text-align: left; cursor: pointer; color: var(--md-sys-color-on-surface); background: color-mix(in srgb, var(--md-sys-color-on-surface-solid, #fff) 6%, transparent); }
+.offline-list-name { font-weight: 600; }
+.offline-list-sub { font-size: .85em; color: var(--md-sys-color-on-surface-variant); }

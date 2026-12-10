@@ -3929,9 +3929,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     onTrackAudioTrackChange();
     state.currentTrackContext = context;
     state.currentTrackIndexInContext = startIndex;
+    requestAnimationFrame(refreshOpenQueue); // the queue set just below: its sections move on
 
     if (queueList) {
       state.queue = [...queueList];
+      state.queueFrom = queueSourceName(context, track);
       shuffleBag.next = [];
       if (startIndex >= 0 && startIndex < state.queue.length && isSameTrack(state.queue[startIndex], track)) {
         state.queueIndex = startIndex;
@@ -7785,6 +7787,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (prog) prog.textContent = d && d.busy ? d.progress : '';
     btn.title = d && d.busy ? Tf('Downloading {0}', d.progress) : all ? T('Album downloaded') : T('Download album');
     btn.setAttribute('aria-label', btn.title);
+    if (isPhoneApp) renderOfflineButtons();
   }
   async function refreshAlbumDownloadState(d) {
     if (!d || !state.serverPort) return;
@@ -7817,6 +7820,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.stopPropagation();
       const d = albumDownload;
       if (!d || !d.items.length) return;
+      if (isPhoneApp) {
+        const al = d.album || {};
+        toggleOffline(`album:${al.source || 'itunes'}:${al.id}`, {
+          name: al.title || 'Album', kind: 'album', album: { ...al, tracks: undefined },
+          tracks: d.isMix ? d.items.map(offlineTrack) : [], sources: d.isMix ? [] : d.sources.map((x) => (x ? { ...x } : null)),
+        });
+        return;
+      }
       if (d.busy) { showToast(Tm('This album is downloading: {0}', d.progress), 'info'); return; }
       const missing = d.items.filter((_, i) => !d.downloaded[i]);
       if (!missing.length) { showToast(Tm('This album is already downloaded'), 'info'); return; }
@@ -8597,7 +8608,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (isSameTrack(state.queue[i], track)) state.queue.splice(i, 1);
         }
         state.queue.splice(state.queueIndex + 1, 0, track);
-        shuffleBag.next.push(track);
+        userQueued.add(track);
+        shuffleBag.next.unshift(track);
         updateQueueBadge();
         showToast(Tm('Playing next'), 'success');
       } },
@@ -8608,7 +8620,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           showToast(Tm('Already in the queue'), 'info');
           return;
         }
-        state.queue.push(track);
+        if (state.queueIndex < 0) state.queue.push(track);
+        else {
+          let at = state.queueIndex + 1;
+          while (at < state.queue.length && userQueued.has(state.queue[at])) at++;
+          state.queue.splice(at, 0, track);
+          shuffleBag.next.push(track);
+        }
+        userQueued.add(track);
         updateQueueBadge();
         showToast(Tm('Added to queue'), 'success');
       } },
@@ -9442,21 +9461,112 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.queueCount) { el.queueCount.textContent = state.queue.length; el.queueCount.style.display = state.queue.length ? 'inline-block' : 'none'; }
     scheduleQueueSave();
     // an open queue list kept showing the old order after Play next / Add to queue
-    if (!queueRerender && (state.currentView === 'queue' || (state.isRightPanelOpen && state.drawerTab === 'queue'))) {
+    if (!queueRerender && queueShown()) {
       queueRerender = requestAnimationFrame(() => {
         queueRerender = 0;
-        const list = el.queueTracksList;
-        // a plain skip keeps the same queue (the row highlight follows on its own); only redraw when it changed
-        if (list && (list._renderedQueue !== state.queue || list._renderedLen !== state.queue.length)) renderQueueView();
+        refreshOpenQueue();
       });
     }
   }
 
+  // Dig: the queue like Spotify's: Now playing, then "Next in queue" (the songs you queued, played first), then
+  // "Next from" where you pressed play. Songs already played aren't listed. Each upcoming song can be removed
+  // or dragged by its handle to another place.
+  const userQueued = new WeakSet();
+  const queueShown = () => state.currentView === 'queue' || (state.isRightPanelOpen && state.drawerTab === 'queue');
+  function refreshOpenQueue() {
+    const list = el.queueTracksList;
+    if (list && queueShown() && (list._renderedQueue !== state.queue || list._renderedLen !== state.queue.length || list._renderedIndex !== state.queueIndex)) renderQueueView();
+  }
+  function queueSourceName(context, track) {
+    if (context === 'playlist') { const pl = state.playlists.find((p) => p.id === state.currentPlaylistId); if (pl) return pl.name; }
+    if (context === 'artist' && state.currentArtistData && state.currentArtistData.name) return state.currentArtistData.name;
+    if (context === 'album' && track && track.album) return track.album;
+    return { favorites: 'Liked songs', wave: 'My Wave', history: 'History', local: 'Your files', search: 'Search', album: 'Album', artist: 'Artist' }[context] || '';
+  }
+  const QUEUE_SHOWN_MAX = 150;
   function renderQueueView() {
-    if (!el.queueTracksList) return;
-    renderTracks(el.queueTracksList, state.queue, 'queue');
-    el.queueTracksList._renderedQueue = state.queue;
-    el.queueTracksList._renderedLen = state.queue.length;
+    const box = el.queueTracksList;
+    if (!box) return;
+    const q = state.queue, cur = state.queueIndex;
+    box._renderedQueue = q; box._renderedLen = q.length; box._renderedIndex = cur;
+    box.style.paddingTop = ''; box.style.paddingBottom = '';
+    const row = (t, i, upcoming) => `<div class="queue-row${i === cur ? ' is-current' : ''}" data-i="${i}">
+        <img class="queue-row-art" src="${escapeHtml(listThumb(t.thumbnail) || '')}" data-full="${escapeHtml(t.thumbnail || '')}" alt="" loading="lazy" decoding="async" onerror="${THUMB_FALLBACK}">
+        <div class="queue-row-text"><span class="queue-row-title">${escapeHtml(t.title || '')}</span><span class="queue-row-artist">${escapeHtml(t.artist || '')}</span></div>
+        ${upcoming ? `<button type="button" class="btn-icon-pill queue-row-remove" title="${escapeHtml(T('Remove from queue'))}" aria-label="${escapeHtml(T('Remove from queue'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+        <span class="queue-row-handle" title="${escapeHtml(T('Drag to reorder'))}" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="20" y2="16"/></svg></span>` : ''}
+      </div>`;
+    const head = (text) => `<div class="queue-section-head">${escapeHtml(text)}</div>`;
+    let html = '';
+    if (cur >= 0 && q[cur]) html += head(T('Now playing')) + row(q[cur], cur, false);
+    let i = cur + 1;
+    const mine = [];
+    while (i < q.length && userQueued.has(q[i])) mine.push(i++);
+    if (mine.length) html += head(T('Next in queue')) + mine.map((k) => row(q[k], k, true)).join('');
+    const rest = [];
+    for (; i < q.length; i++) rest.push(i);
+    if (rest.length) {
+      const from = state.queueFrom ? Tf('Next from: {0}', T(state.queueFrom)) : T('Next up');
+      html += head(state.isShuffle ? `${from} · ${T('shuffled')}` : from) + rest.slice(0, QUEUE_SHOWN_MAX).map((k) => row(q[k], k, true)).join('');
+      if (rest.length > QUEUE_SHOWN_MAX) html += `<div class="queue-more">${escapeHtml(Tf('and {0} more', rest.length - QUEUE_SHOWN_MAX))}</div>`;
+    }
+    box.innerHTML = html || `<div class="empty-hint">${escapeHtml(T('Nothing in the queue'))}</div>`;
+  }
+  if (el.queueTracksList) {
+    const box = el.queueTracksList;
+    const indexOf = (node) => Number(node.closest('.queue-row').dataset.i);
+    box.addEventListener('click', (e) => {
+      const r = e.target.closest('.queue-row');
+      if (!r || e.target.closest('.queue-row-handle')) return;
+      const i = indexOf(r);
+      if (e.target.closest('.queue-row-remove')) {
+        if (i <= state.queueIndex) return;
+        state.queue.splice(i, 1);
+        updateQueueBadge();
+        renderQueueView();
+        return;
+      }
+      if (i !== state.queueIndex && state.queue[i]) playTrack(state.queue[i], state.queue, i, 'queue');
+    });
+    // drag by the handle: the row follows the finger, and drops where it's let go
+    let drag = null;
+    box.addEventListener('pointerdown', (e) => {
+      const h = e.target.closest('.queue-row-handle');
+      if (!h) return;
+      e.preventDefault();
+      const r = h.closest('.queue-row');
+      drag = { from: indexOf(r), row: r, y0: e.clientY };
+      r.classList.add('is-dragging');
+      try { h.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    box.addEventListener('pointermove', (e) => { if (drag) drag.row.style.transform = `translateY(${e.clientY - drag.y0}px)`; });
+    const drop = (e) => {
+      if (!drag) return;
+      const { from, row } = drag;
+      drag = null;
+      row.classList.remove('is-dragging');
+      row.style.transform = '';
+      const others = [...box.querySelectorAll('.queue-row')].filter((r) => r !== row && Number(r.dataset.i) > state.queueIndex);
+      if (!others.length || e.type === 'pointercancel') return;
+      // the row whose middle is nearest the finger, and which side of it
+      let best = others[0], bestD = Infinity;
+      for (const r of others) { const b = r.getBoundingClientRect(); const d = Math.abs(e.clientY - (b.top + b.height / 2)); if (d < bestD) { bestD = d; best = r; } }
+      const b = best.getBoundingClientRect();
+      const target = Number(best.dataset.i);
+      const q = state.queue;
+      const song = q[from];
+      const joinMine = userQueued.has(q[target]);
+      q.splice(from, 1);
+      let to = (target > from ? target - 1 : target) + (e.clientY > b.top + b.height / 2 ? 1 : 0);
+      to = Math.max(state.queueIndex + 1, Math.min(q.length, to));
+      q.splice(to, 0, song);
+      if (joinMine) userQueued.add(song); else userQueued.delete(song);
+      updateQueueBadge();
+      renderQueueView();
+    };
+    box.addEventListener('pointerup', drop);
+    box.addEventListener('pointercancel', drop);
   }
 
   function updateLocalBadge() {
@@ -9502,6 +9612,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     updateLocalBadge();
     scheduleLocalCoverRefresh();
+    if (isPhoneApp) setTimeout(renderOfflineSection, 0);
     const query = el.localSearchInput ? normalizeSearch(el.localSearchInput.value) : '';
     let filtered = state.localTracks || [];
     if (query) {
@@ -10398,6 +10509,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function openPlaylistDetail(playlistId) {
+    if (isPhoneApp) setTimeout(renderOfflineButtons, 0); // its Download button: this playlist's state
     const pl = state.playlists.find(p => p.id === playlistId);
     if (!pl) return;
     // the page shares its scroll with the view it was opened from: opened from "Your playlists" low on the
@@ -17453,6 +17565,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnDownloadPlaylist) {
     btnDownloadPlaylist.addEventListener('click', () => {
       const pl = (state.playlists || []).find(p => p.id === state.currentPlaylistId);
+      if (isPhoneApp && pl) { toggleOffline(`playlist:${pl.id}`, { name: pl.name, kind: 'playlist', playlistId: pl.id }); return; }
       openDownloadAllModal(pl);
     });
   }
@@ -17460,9 +17573,145 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnDownloadFavorites = document.getElementById('btn-download-favorites');
   if (btnDownloadFavorites) {
     btnDownloadFavorites.addEventListener('click', () => {
+      if (isPhoneApp) { toggleOffline('favorites', { name: 'Favorites', kind: 'favorites' }); return; }
       openDownloadAllModal({ name: 'Favorites', tracks: sortTracksFor('favorites', state.favorites || []) }, 'Download favorites');
     });
   }
+  // Dig: downloads like Spotify's, on the phone. Download on a playlist, an album or Favorites keeps its songs
+  // on the phone for offline listening (the offline cache, never trimmed by the storage limit) and keeps
+  // following the list: songs added later download too. Tap again to remove. "My files" lists them.
+  const OFFLINE_LISTS = 'muriel_offline_lists', OFFLINE_DONE = 'muriel_offline_done', OFFLINE_PINNED = 'muriel_offline_pinned';
+  const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch (e) { return d; } };
+  const offlineLists = readJson(OFFLINE_LISTS, {});
+  const offlineDone = new Set(readJson(OFFLINE_DONE, []));
+  const offlineIdOf = (t) => String((t && t.id) || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const offlineTrack = (t) => (t ? { id: t.id, title: t.title, artist: t.artist, album: t.album, url: t.url, platform: t.platform, thumbnail: t.thumbnail, duration: t.duration } : null);
+  const offlineFailed = new Set(); // this session: tried and failed, not retried in a loop
+  let offlineBusy = false;
+  function offlineSongs(key) {
+    const l = offlineLists[key];
+    if (!l) return [];
+    if (l.kind === 'favorites') return state.favorites || [];
+    if (l.kind === 'playlist') { const pl = (state.playlists || []).find((p) => p.id === l.playlistId); return (pl && pl.tracks) || []; }
+    return (l.tracks || []).filter(Boolean);
+  }
+  const offlineTotal = (key) => { const l = offlineLists[key]; return l && l.kind === 'album' && !l.tracks.length ? (l.sources || []).length : offlineSongs(key).filter((t) => t.platform !== 'local').length; };
+  const offlineCount = (key) => offlineSongs(key).filter((t) => t.platform !== 'local' && offlineDone.has(offlineIdOf(t))).length;
+  function saveOffline() {
+    try {
+      localStorage.setItem(OFFLINE_LISTS, JSON.stringify(offlineLists));
+      localStorage.setItem(OFFLINE_DONE, JSON.stringify([...offlineDone]));
+      const pinned = new Set();
+      for (const k of Object.keys(offlineLists)) for (const t of offlineSongs(k)) if (t && t.id) pinned.add(offlineIdOf(t));
+      localStorage.setItem(OFFLINE_PINNED, JSON.stringify([...pinned]));
+    } catch (e) {}
+  }
+  function toggleOffline(key, info) {
+    if (offlineLists[key]) {
+      delete offlineLists[key];
+      saveOffline();
+      renderOfflineButtons();
+      showToast(Tm('Removed from downloads'), 'info');
+      return;
+    }
+    offlineLists[key] = { ...info, addedAt: Date.now() };
+    saveOffline();
+    renderOfflineButtons();
+    showToast(Tm('Downloading: the songs will play without internet'), 'success');
+    runOfflineDownloads();
+  }
+  // one song at a time, list after list; stops offline and goes on when the phone is back online
+  async function runOfflineDownloads() {
+    if (offlineBusy || !state.serverPort) return;
+    offlineBusy = true;
+    try {
+      for (const key of Object.keys(offlineLists)) {
+        const l = offlineLists[key];
+        // an iTunes album: its songs are found on YouTube first, one by one
+        if (l && l.kind === 'album' && !l.tracks.length && (l.sources || []).length) {
+          for (const src of l.sources) {
+            if (!navigator.onLine || offlineLists[key] !== l) break;
+            const t = await resolveAlbumTrack(l.album, src).catch(() => null);
+            if (t) l.tracks.push(offlineTrack(t));
+          }
+          if (offlineLists[key] === l) { l.sources = l.tracks.length ? [] : l.sources; saveOffline(); }
+        }
+        for (const t of offlineSongs(key)) {
+          if (!offlineLists[key]) break;
+          if (!navigator.onLine) return;
+          const id = offlineIdOf(t);
+          if (!id || t.platform === 'local' || offlineDone.has(id) || offlineFailed.has(id)) continue;
+          renderOfflineButtons(key);
+          try {
+            const q = new URLSearchParams({ url: t.url || '', id: t.id, platform: t.platform || 'youtube', title: t.title || '', artist: t.artist || '', duration: String(t.duration || 0), thumbnail: t.thumbnail || '' });
+            const r = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/offline-save?${q}`)).json();
+            if (r && r.success) offlineDone.add(id); else offlineFailed.add(id);
+          } catch (e) { offlineFailed.add(id); }
+          saveOffline();
+        }
+      }
+    } finally {
+      offlineBusy = false;
+      renderOfflineButtons();
+    }
+  }
+  window.addEventListener('online', () => { offlineFailed.clear(); runOfflineDownloads(); });
+  // songs added to a downloaded playlist or Favorites later download too
+  setInterval(() => { if (Object.keys(offlineLists).length) runOfflineDownloads(); }, 5 * 60 * 1000);
+  if (isPhoneApp) setTimeout(runOfflineDownloads, 8000);
+  function offlineLabel(key) {
+    const n = offlineTotal(key), done = offlineCount(key);
+    if (offlineBusy && done < n) return Tf('Downloading {0}/{1}', done, n);
+    if (done >= n) return T('Downloaded');
+    return Tf('Downloaded {0}/{1}', done, n);
+  }
+  function renderOfflineButtons() {
+    if (!isPhoneApp) return;
+    const set = (btn, key, labelEl) => {
+      if (!btn) return;
+      const on = !!offlineLists[key];
+      btn.classList.toggle('is-offline', on);
+      btn.setAttribute('aria-pressed', String(on));
+      const text = on ? offlineLabel(key) : T('Download');
+      btn.title = text;
+      if (labelEl) labelEl.textContent = text;
+    };
+    const pl = (state.playlists || []).find((p) => p.id === state.currentPlaylistId);
+    if (pl) set(btnDownloadPlaylist, `playlist:${pl.id}`, document.getElementById('btn-download-playlist-label'));
+    set(btnDownloadFavorites, 'favorites', btnDownloadFavorites && btnDownloadFavorites.querySelector('span'));
+    const al = albumDownload && albumDownload.album;
+    const albumBtn = document.getElementById('btn-download-album');
+    if (al && albumBtn) {
+      set(albumBtn, `album:${al.source || 'itunes'}:${al.id}`, null);
+      albumBtn.classList.toggle('is-done', !!offlineLists[`album:${al.source || 'itunes'}:${al.id}`]);
+    }
+    renderOfflineSection();
+  }
+  // "My files": the downloaded lists, to find them again
+  function renderOfflineSection() {
+    const list = el.localTracksList;
+    if (!list || !list.parentNode) return;
+    let box = document.getElementById('offline-lists');
+    const keys = Object.keys(offlineLists).sort((a, b) => (offlineLists[b].addedAt || 0) - (offlineLists[a].addedAt || 0));
+    if (!keys.length) { if (box) box.remove(); return; }
+    if (!box) { box = document.createElement('div'); box.id = 'offline-lists'; box.className = 'offline-lists'; list.parentNode.insertBefore(box, list); }
+    box.innerHTML = `<div class="queue-section-head">${escapeHtml(T('Downloads'))}</div>` + keys.map((k) => {
+      const l = offlineLists[k];
+      const kind = { favorites: T('Favorites'), playlist: T('Playlist'), album: T('Album') }[l.kind] || '';
+      return `<button type="button" class="offline-list-row" data-key="${escapeHtml(k)}"><span class="offline-list-name">${escapeHtml(l.kind === 'favorites' ? T('Favorites') : l.name || '')}</span><span class="offline-list-sub">${escapeHtml(`${kind} · ${offlineLabel(k)}`)}</span></button>`;
+    }).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest && e.target.closest('.offline-list-row');
+    if (!row) return;
+    const l = offlineLists[row.dataset.key];
+    if (!l) return;
+    if (l.kind === 'favorites') switchView('favorites');
+    else if (l.kind === 'playlist') openPlaylistDetail(l.playlistId);
+    else if (l.kind === 'album') openAlbum(l.album);
+  });
+  if (isPhoneApp) setTimeout(renderOfflineButtons, 0);
+
   const btnMultiDownload = document.getElementById('multi-select-download');
   if (btnMultiDownload) {
     btnMultiDownload.addEventListener('click', () => {

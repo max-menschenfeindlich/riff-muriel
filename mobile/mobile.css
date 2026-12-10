@@ -138,10 +138,13 @@ html.is-mobile .playbar {
 }
 html.is-mobile .playbar-left { flex: 1 1 auto !important; min-width: 0 !important; gap: 10px !important; width: auto !important; }
 html.is-mobile .playbar-left .track-meta { max-width: none !important; flex: 1 1 auto !important; }
-html.is-mobile .playbar-left > .btn-icon-pill,
+/* the mini player keeps like, previous, play/pause and next (like Spotify's) */
+html.is-mobile .playbar-left > .btn-icon-pill:not(#btn-toggle-fav),
 html.is-mobile .playbar-right,
-html.is-mobile #btn-shuffle, html.is-mobile #btn-repeat, html.is-mobile #btn-prev,
+html.is-mobile #btn-shuffle, html.is-mobile #btn-repeat,
 html.is-mobile .playbar-center .scrubber-bar-wrapper { display: none !important; }
+html.is-mobile .playbar-left > #btn-toggle-fav { flex: 0 0 auto !important; width: 40px !important; height: 40px !important; }
+html.is-mobile body.np-open .playbar-left > #btn-toggle-fav { display: none !important; }
 html.is-mobile .playbar-center { flex: 0 0 auto !important; width: auto !important; max-width: none !important; }
 html.is-mobile .playback-controls { gap: 2px !important; }
 html.is-mobile .btn-play-pause { width: 44px !important; height: 44px !important; }
@@ -150,7 +153,7 @@ html.is-mobile .playbar::after {
   content: '';
   position: absolute;
   left: 14px; right: 14px; bottom: 3px;
-  height: 2px; border-radius: 1px;
+  height: 3px; border-radius: 2px;
   background: linear-gradient(90deg, var(--md-sys-color-primary) calc(var(--mini-progress, 0) * 100%), color-mix(in srgb, var(--md-sys-color-on-surface-solid, #fff) 12%, transparent) 0);
 }
 

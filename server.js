@@ -3838,6 +3838,7 @@ const TOKEN_PROTECTED_ROUTES = new Set([
   '/api/spotify-library',
   '/api/spotify-logout',
   '/api/prefetch',
+  '/api/offline-save',
   '/api/check-cache',
   '/api/stream-info',
   '/api/track-analysis',
@@ -6801,6 +6802,30 @@ const server = http.createServer(guardHandler(async (req, res) => {
     return res.end(JSON.stringify({ success: true }));
   }
 
+  // Dig: Spotify-style Download: keeps one song in the offline cache and answers once it's there (or failed).
+  // The app runs these one at a time for a whole playlist / album; the songs are kept out of the cache limit.
+  if (parsedUrl.pathname === '/api/offline-save') {
+    const q = parsedUrl.query;
+    const send = (body) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const cleanId = cleanTrackId(q.id || '');
+    let url = q.url || '', platform = q.platform || 'youtube';
+    const meta = { title: q.title || '', artist: q.artist || '', duration: Number(q.duration) || 0, thumbnail: q.thumbnail || '' };
+    try {
+      if (!cleanId) throw new Error('no song id');
+      if (await findCachedFile(cleanId)) return send({ success: true, id: cleanId });
+      if (platform === 'soundcloud') {
+        const yt = await scStreamless(cleanId, meta.title, meta.artist, meta.duration);
+        if (yt) { url = yt; platform = 'youtube'; } // never keep a 30 s preview as the song
+        else if (scNoStream.get(cleanId)) throw new Error('not streamable');
+      }
+      if ((platform === 'youtube' || platform === 'ytmusic') && !/^https?:/.test(url)) url = `https://www.youtube.com/watch?v=${cleanId}`;
+      await downloadTrackToDisk(url, cleanId, platform, meta, 'normal');
+      return send({ success: !!(await findCachedFile(cleanId)), id: cleanId });
+    } catch (e) {
+      return send({ success: false, id: cleanId, error: e.message });
+    }
+  }
+
   // which songs of a list are on this device already (a downloaded file, or the offline cache): the album
   // page's Download button (#19) skips them and says so
   if (parsedUrl.pathname === '/api/downloaded-status' && req.method === 'POST') {
@@ -7156,6 +7181,8 @@ const server = http.createServer(guardHandler(async (req, res) => {
 function startServer(port = PORT) {
   // the fast YouTube lookup's session, ready before the first song (not on phones, which use their own route)
   if (!STREAM_VIA_CACHE && !process.env.NODE_TEST_CONTEXT) setTimeout(() => ytFast.prewarm(), 1500).unref();
+  // the SoundCloud client id, read once ahead of the first SoundCloud search or song
+  if (!process.env.NODE_TEST_CONTEXT) { const t = setTimeout(() => soundcloudClientId().catch(() => {}), 2500); if (t.unref) t.unref(); }
   if (server.listening) {
     const address = server.address();
     return Promise.resolve(address && typeof address === 'object' ? address.port : port);

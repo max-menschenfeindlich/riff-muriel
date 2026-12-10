@@ -28,9 +28,15 @@ function lastPlayedById() {
   return out;
 }
 
+// Dig: songs of playlists / albums switched to Download (app.js keeps this list): never trimmed
+function pinnedIds() {
+  try { return new Set(JSON.parse(localStorage.getItem('muriel_offline_pinned') || '[]')); } catch (e) { return new Set(); }
+}
+
 function enforceCacheLimit() {
   const limit = limitBytes();
   const played = lastPlayedById();
+  const pinned = pinnedIds();
   let files;
   try {
     files = fs.readdirSync(TRACKS).map((n) => {
@@ -40,6 +46,9 @@ function enforceCacheLimit() {
     });
   } catch (e) { return; }
   // the download that is still being written counts towards the limit (the cache stayed one song over)
+  // downloaded songs don't count: the limit is for songs kept from playing
+  const isPinned = (f) => pinned.has(f.path.slice(TRACKS.length + 1).replace(/(\.temp)?\.[^.]+$/, ''));
+  files = files.filter((f) => !isPinned(f));
   let total = files.reduce((n, f) => n + f.size, 0);
   if (total <= limit) return;
   files = files.filter((f) => !f.temp);

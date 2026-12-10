@@ -317,4 +317,11 @@ async function playlist(pageUrl, limit = 500) {
   throw new Error(`unsupported link ${s}`);
 }
 
-module.exports = { youtubeSearch, ytMusicSearch, soundcloudSearch, resolveAudio, playlist, scCandidates, scCanonicalUrl, isPlayable };
+// Dig: the first song started slowly: YouTube's session (and its player script) and SoundCloud's client id
+// were only fetched then. bridge.js calls this once the app is up.
+function warm() {
+  yt().catch(() => {});
+  scId().catch(() => {});
+}
+
+module.exports = { warm, youtubeSearch, ytMusicSearch, soundcloudSearch, resolveAudio, playlist, scCandidates, scCanonicalUrl, isPlayable };
