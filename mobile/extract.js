@@ -168,10 +168,11 @@ const isPreview = (t) => t.policy === 'SNIP' || ((t.media && t.media.transcoding
 // player, so search leaves them out instead of offering a song that fails with "could not extract audio stream".
 const isPlayable = (t) => !isPreview(t) && scCandidates((t.media && t.media.transcodings) || []).length > 0;
 
+// Dig: previews and DRM-only songs stay in the results, marked playable: false (server.js plays them from
+// YouTube), like the desktop search. Leaving them out hid most big-label songs on the phone.
 async function soundcloudSearch(query, limit) {
-  // ask for more than needed: a good share of the results can be previews or DRM-only
-  const r = await scApi(`/search/tracks?q=${encodeURIComponent(query)}&limit=${Math.min(50, limit * 3)}`);
-  return (r.collection || []).filter((t) => t.kind === 'track' && isPlayable(t)).slice(0, limit).map((t) => ({ ...scEntry(t), playable: true }));
+  const r = await scApi(`/search/tracks?q=${encodeURIComponent(query)}&limit=${Math.min(50, Math.max(limit, 20))}`);
+  return (r.collection || []).filter((t) => t.kind === 'track').slice(0, limit).map((t) => ({ ...scEntry(t), playable: isPlayable(t) }));
 }
 
 // The api only resolves canonical https://soundcloud.com/... links. The app's Share button gives
@@ -241,7 +242,8 @@ async function resolveAudio(target) {
   const s = String(target);
   let m = s.match(/^(yt|sc)search\d*:(.*)$/);
   if (m) {
-    const hit = (m[1] === 'sc' ? await soundcloudSearch(m[2], 1) : await youtubeSearch(m[2], 1))[0];
+    // scsearch1: the first song SoundCloud really streams
+    const hit = m[1] === 'sc' ? (await soundcloudSearch(m[2], 20)).find((t) => t.playable) : (await youtubeSearch(m[2], 1))[0];
     if (!hit) throw new Error('no search results');
     return resolveAudio(hit.webpage_url);
   }

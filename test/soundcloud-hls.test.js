@@ -154,7 +154,8 @@ test('share links, mobile-site links and tracking parameters resolve', async () 
 });
 
 // #13: search offered songs SoundCloud only streams encrypted, which then failed to play
-test('search leaves out DRM-only songs and previews', async () => {
+// Dig: they stay in the results (they play from YouTube), only marked unplayable
+test('search keeps DRM-only songs and previews, marked unplayable', async () => {
   const hit = (id, transcodings, policy = 'ALLOW') => ({ kind: 'track', id, title: `t${id}`, user: { username: 'u' }, duration: 200000, policy, permalink_url: `https://soundcloud.com/u/t${id}`, media: { transcodings } });
   searchHits = [
     hit(1, [tc('ctr-encrypted-hls', 'audio/mp4', 'e1'), tc('cbc-encrypted-hls', 'audio/mpegurl', 'e2')], 'MONETIZE'),
@@ -163,8 +164,7 @@ test('search leaves out DRM-only songs and previews', async () => {
     hit(4, [tc('progressive', 'audio/mpeg', 'p4')]),
   ];
   const r = await ex.soundcloudSearch('x', 5);
-  assert.deepEqual(r.map((t) => t.id), ['2', '4']);
-  assert.ok(r.every((t) => t.playable === true));
+  assert.deepEqual(r.map((t) => [t.id, t.playable]), [['1', false], ['2', true], ['3', false], ['4', true]]);
   assert.equal((await ex.soundcloudSearch('x', 1)).length, 1);
 });
 
