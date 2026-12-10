@@ -9257,3 +9257,7 @@ body.cd3d-on #cover-container { display: none !important; }
 .dig-chip svg { width: 18px; height: 18px; color: var(--md-sys-color-primary); }
 .dig-chip:hover { background: color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent); }
 .dig-chip:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+
+/* Edit info: the picked audio file */
+.rename-track-file-name { font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+.rename-track-file-name:empty { display: none; }

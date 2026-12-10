@@ -2200,8 +2200,41 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.inputRenameTitle) el.inputRenameTitle.value = t.title || '';
     if (el.inputRenameArtist) el.inputRenameArtist.value = t.artist || '';
     if (inputRenameAlbum) inputRenameAlbum.value = t.album || '';
+    // Dig: the audio it plays: a YouTube / SoundCloud link, or a file of yours
+    renameAudioFile = null;
+    if (inputRenameSource) inputRenameSource.value = t.platform === 'local' ? '' : (t.url || '');
+    if (renameFileName) renameFileName.textContent = t.platform === 'local' ? T('Plays a file from this device') : '';
+    if (btnRenameFile) btnRenameFile.classList.toggle('hidden', !(window.electronAPI && window.electronAPI.importAudioFiles));
     if (el.renameTrackModal) openModal(el.renameTrackModal);
     if (el.inputRenameTitle) el.inputRenameTitle.focus();
+  }
+  const inputRenameSource = document.getElementById('rename-track-source');
+  const btnRenameFile = document.getElementById('btn-rename-track-file');
+  const renameFileName = document.getElementById('rename-track-file-name');
+  let renameAudioFile = null; // { platform: 'local', id, url: '' } once a file was picked
+  if (btnRenameFile) btnRenameFile.addEventListener('click', async () => {
+    try {
+      const items = await window.electronAPI.importAudioFiles();
+      const item = items && items[0];
+      if (!item || !item.id) return;
+      await fetch(`http://127.0.0.1:${state.serverPort}/api/library-add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [item] }) });
+      renameAudioFile = { platform: 'local', id: item.id, url: '' };
+      if (inputRenameSource) inputRenameSource.value = '';
+      if (renameFileName) renameFileName.textContent = Tf('Plays {0}', item.name || item.file);
+    } catch (e) {
+      showToast(Tm("Couldn't add this file"), 'error');
+    }
+  });
+  // a link typed in Edit info -> { platform, id, url }; null when it isn't one Muriel can play
+  function audioFromLink(link) {
+    let u;
+    try { u = new URL(String(link).trim()); } catch (e) { return null; }
+    const yt = String(link).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
+    if (yt) return { platform: 'youtube', id: yt[1], url: `https://www.youtube.com/watch?v=${yt[1]}` };
+    if (/(^|\.)soundcloud\.com$/.test(u.hostname) && u.pathname.length > 1) {
+      return { platform: 'soundcloud', id: `sc_${(u.hostname + u.pathname).replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 90)}`, url: u.href.split('#')[0] };
+    }
+    return null;
   }
   const btnRenameTrackCover = document.getElementById('btn-rename-track-cover');
   if (btnRenameTrackCover) btnRenameTrackCover.addEventListener('click', () => {
@@ -2221,6 +2254,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       const newArtist = el.inputRenameArtist ? el.inputRenameArtist.value.trim() || 'Unknown artist' : 'Unknown artist';
       const newAlbum = inputRenameAlbum ? inputRenameAlbum.value.trim() : (target.album || '');
       const before = { ...target }; // matched by what it was, before any list's copy changes
+      // a new audio source: the file picked, or a link other than the one it had
+      const link = inputRenameSource ? inputRenameSource.value.trim() : '';
+      let audio = renameAudioFile;
+      if (!audio && link && link !== (target.url || '')) {
+        audio = audioFromLink(link);
+        if (!audio) { showToast(Tm('Paste a YouTube or SoundCloud link'), 'error'); return; }
+      }
 
       // the artist's channel stays with the artist it came with, not with a name typed over it
       const artistChanged = target.artist !== newArtist;
@@ -2229,6 +2269,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         t.artist = newArtist;
         if (newAlbum) t.album = newAlbum; else delete t.album;
         if (artistChanged) delete t.artistId;
+        if (audio) { t.platform = audio.platform; t.id = audio.id; t.url = audio.url; t.isCached = false; }
       };
       const updateArr = (arr) => {
         let updated = false;
@@ -2236,9 +2277,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         return updated;
       };
       if (target !== state.currentTrack) edit(target);
+      let replay = false;
       if (state.currentTrack && isSameTrack(state.currentTrack, before)) {
         edit(state.currentTrack);
         updateNowPlayingUI(state.currentTrack);
+        replay = !!audio; // playing: switch to the new audio now
       }
 
       if (updateArr(state.history)) localStorage.setItem('devsize_history', JSON.stringify(state.history));
@@ -2252,12 +2295,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (state.currentView === 'favorites') renderFavoritesView();
       renameTrackTarget = null;
+      renameAudioFile = null;
 
       sendStateToServer();
       updateMediaSession();
 
       if (el.renameTrackModal) closeModal(el.renameTrackModal);
       showToast(Tm('Track info updated'), 'info');
+      if (replay) playTrack(state.currentTrack, state.queue, state.queueIndex);
     });
   }
 
