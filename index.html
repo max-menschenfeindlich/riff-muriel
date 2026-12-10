@@ -2762,7 +2762,7 @@
         <div style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); margin-bottom: 12px; line-height: 1.4;">Spotify → Account → Privacy → Download your data. When the archive arrives, pick Playlist1.json and YourLibrary.json here. No login needed.<br>Faster: export your liked songs and playlists as a CSV file (Exportify, FreeYourMusic…) and pick it here.</div>
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
           <button type="button" class="btn-outline-pill" id="btn-sp-pick-files">Choose files</button>
-          <input type="file" id="sp-file-input" accept=".json,application/json,.csv,text/csv" multiple style="display: none;">
+          <input type="file" id="sp-file-input" accept=".json,application/json,.csv,text/csv,text/comma-separated-values,text/x-csv,application/csv,application/vnd.ms-excel,text/plain,application/octet-stream" multiple style="display: none;">
           <span id="sp-file-info" style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-outline);">No files selected</span>
         </div>
         <div style="display: flex; gap: 16px; margin-bottom: 12px;">
@@ -2863,7 +2863,7 @@
         <div style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-on-surface-variant); margin-bottom: 12px; line-height: 1.4;">Go to privacy.apple.com &gt; Request a copy of your data &gt; Apple Music activity, unzip the archive, then pick the playlist/library files here. No login needed.</div>
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
           <button type="button" class="btn-outline-pill" id="btn-apple-pick-files">Choose files</button>
-          <input type="file" id="apple-file-input" accept=".csv,.json,text/csv,application/json" multiple style="display: none;">
+          <input type="file" id="apple-file-input" accept=".csv,text/csv,text/comma-separated-values,text/x-csv,application/csv,application/vnd.ms-excel,text/plain,application/octet-stream,.json,application/json" multiple style="display: none;">
           <span id="apple-file-info" style="font-size: calc(13px * var(--font-scale, 1)); color: var(--md-sys-color-outline);">No files selected</span>
         </div>
         <div id="apple-chk-container" class="hidden" style="display: flex; gap: 16px; margin-bottom: 12px;">

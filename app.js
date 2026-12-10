@@ -15387,7 +15387,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         seenLikes.add(k);
         return true;
       });
-      if (spFileInfo) spFileInfo.textContent = names.join(', ');
+      // what was read, so a file that held nothing usable says so before Import
+      const { likes, playlists } = parsedSpotifyExport;
+      if (spFileInfo) spFileInfo.textContent = `${names.join(', ')} · ${Tf('{0} liked songs, {1} playlists', likes.length, playlists.length)}`;
     });
   }
 
