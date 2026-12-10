@@ -8941,7 +8941,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function openTrackArtist(track) {
-    if (track && track.artist) openArtistProfile(track.artist, { id: track.artistId, video: trackVideoId(track) });
+    // a SoundCloud song opens its uploader's SoundCloud account (soundcloud.com/<account>/<song>)
+    const sc = track && track.platform === 'soundcloud' && (String(track.url || '').match(/soundcloud\.com\/([\w-]+)\//) || [])[1];
+    if (track && track.artist) openArtistProfile(track.artist, { id: track.artistId, video: trackVideoId(track), sc: sc || '' });
   }
 
   // About: four lines of the bio; "Show all" opens the whole of it
@@ -9083,12 +9085,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   let artistRunId = 0;
   // `id` (the artist's channel) or `video` (a video of theirs) tells artists with the same name apart;
   // a name alone opens the best-known namesake, and the page offers the others
-  async function openArtistProfile(artistName, { id = '', video = '' } = {}) {
+  async function openArtistProfile(artistName, { id = '', video = '', sc = '' } = {}) {
     if (!artistName || !artistName.trim()) return;
     const cleanName = artistName.replace(/ - Topic|VEVO|Official|Records/gi, '').trim();
     // a slow reply for an artist opened earlier must not replace the one opened since
     const run = ++artistRunId;
-    const artistQuery = `name=${encodeURIComponent(cleanName)}${id ? `&id=${encodeURIComponent(id)}` : video ? `&video=${encodeURIComponent(video)}` : ''}`;
+    const artistQuery = `name=${encodeURIComponent(cleanName)}${id ? `&id=${encodeURIComponent(id)}` : video ? `&video=${encodeURIComponent(video)}` : sc ? `&sc=${encodeURIComponent(sc)}` : ''}`;
 
     // from one artist to another (a namesake), Back still returns to where the first was opened from
     if (state.currentView !== 'artist') state.previousView = state.currentView;
@@ -9117,7 +9119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.artistTracksList) el.artistTracksList.innerHTML = '<div class="empty-hint" data-i18n>Fetching official releases...</div>';
 
     // with only a video to go by, the server works out which artist it is: no cached bio of a namesake meanwhile
-    const bioCacheKey = id || (video ? '' : cleanName.toLowerCase());
+    const bioCacheKey = id || (video || sc ? '' : cleanName.toLowerCase());
     let bioFromCache = false;
     if (bioCacheKey && artistBioCache.has(bioCacheKey)) {
       const cached = artistBioCache.get(bioCacheKey);

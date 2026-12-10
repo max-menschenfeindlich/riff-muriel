@@ -28,15 +28,17 @@ function toEntry(t) {
 }
 
 // opts: { fetch(url) -> Response, clientId() -> Promise<string>, resetClientId(), keepUnplayable }
+const apiGetter = (opts) => async (path) => {
+  const ask = async () => opts.fetch(`https://api-v2.soundcloud.com${path}&client_id=${await opts.clientId()}`);
+  let r = await ask();
+  // the client_id rotates now and then: read it again once
+  if (r && (r.status === 401 || r.status === 403) && opts.resetClientId) { opts.resetClientId(); r = await ask(); }
+  if (!r || !r.ok) throw new Error(`SoundCloud search answered ${r ? r.status : 'nothing'}`);
+  return r.json();
+};
+
 async function searchSoundcloudApi(query, limit, opts) {
-  const get = async (path) => {
-    const ask = async () => opts.fetch(`https://api-v2.soundcloud.com${path}&client_id=${await opts.clientId()}`);
-    let r = await ask();
-    // the client_id rotates now and then: read it again once
-    if (r && (r.status === 401 || r.status === 403) && opts.resetClientId) { opts.resetClientId(); r = await ask(); }
-    if (!r || !r.ok) throw new Error(`SoundCloud search answered ${r ? r.status : 'nothing'}`);
-    return r.json();
-  };
+  const get = apiGetter(opts);
   const isTrack = (t) => t && (t.kind === 'track' || t.kind === undefined);
   // ask for more than needed: a good share of the hits can be previews or DRM-only
   const [body, uploads] = await Promise.all([
@@ -67,4 +69,16 @@ async function accountUploads(query, get) {
   return ((page && page.collection) || []).filter((t) => t && t.kind === 'track' && words.every((w) => squash(t.title).includes(w)));
 }
 
-module.exports = { searchSoundcloudApi, soundcloudSearchPlayable: playable };
+// Dig: a SoundCloud account's page (soundcloud.com/<permalink>) for the artist page: the account and its uploads,
+// unplayable ones included (they play from YouTube). opts as for searchSoundcloudApi.
+async function soundcloudAccountApi(permalink, opts) {
+  const get = apiGetter(opts);
+  const user = await get(`/resolve?url=${encodeURIComponent(`https://soundcloud.com/${permalink}`)}`);
+  if (!user || user.kind !== 'user') throw new Error('not a SoundCloud account');
+  // shortcut: first 200 uploads only, follow next_href if bigger archives need it
+  const page = await get(`/users/${user.id}/tracks?limit=200&linked_partitioning=1`);
+  const tracks = ((page && page.collection) || []).filter((t) => t && t.kind === 'track').map((t) => ({ ...toEntry(t), playable: playable(t) }));
+  return { user, tracks };
+}
+
+module.exports = { searchSoundcloudApi, soundcloudAccountApi, soundcloudSearchPlayable: playable };

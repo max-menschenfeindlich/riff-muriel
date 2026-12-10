@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { searchSoundcloudApi } = require('../soundcloud-search');
+const { searchSoundcloudApi, soundcloudAccountApi } = require('../soundcloud-search');
 const { cacheCopyArgs, copyStreamToCache } = require('../cache-copy');
 
 const tc = (protocol, extra = {}) => ({ url: 'https://api-v2.soundcloud.com/media/x', format: { protocol, mime_type: 'audio/mpeg' }, snipped: false, ...extra });
@@ -83,6 +83,23 @@ test('Dig: a search naming a SoundCloud account lists its uploads first, filtere
   // the account lookup failing never breaks the search
   const failing = await searchSoundcloudApi('x y', 5, { keepUnplayable: true, clientId: async () => 'C', fetch: async (u) => (u.includes('/search/users') ? respond({}, 500) : respond({ collection: [hit(4)] })) });
   assert.deepEqual(failing.map((t) => t.id), ['4']);
+});
+
+test('Dig: a SoundCloud account page lists its uploads, unplayable ones marked', async () => {
+  const asked = [];
+  const { user, tracks } = await soundcloudAccountApi('spaceghostpurrparchive', {
+    clientId: async () => 'C',
+    fetch: async (u) => {
+      asked.push(u);
+      if (u.includes('/resolve?')) return respond({ kind: 'user', id: 77, username: 'SpaceGhostPurrp Archive' });
+      return respond({ collection: [hit(1), hit(2, { policy: 'SNIP' }), { kind: 'playlist', id: 3 }] });
+    },
+  });
+  assert.equal(user.id, 77);
+  assert.match(asked[0], /resolve\?url=https%3A%2F%2Fsoundcloud\.com%2Fspaceghostpurrparchive&client_id=C$/);
+  assert.match(asked[1], /\/users\/77\/tracks\?limit=200/);
+  assert.deepEqual(tracks.map((t) => [t.id, t.playable]), [['1', true], ['2', false]]);
+  await assert.rejects(soundcloudAccountApi('x', { clientId: async () => 'C', fetch: async () => respond({ kind: 'track', id: 1 }) }));
 });
 
 test('cache copy: stream copy first, Opus output, browser user agent for http', () => {

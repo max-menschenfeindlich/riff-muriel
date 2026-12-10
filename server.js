@@ -19,7 +19,7 @@ const ytmArtist = require('./ytm-artist');
 const libraryPages = require('./library-pages');
 const recommendCore = require('./recommend-core');
 const { createTaskQueue, lowerPriority } = require('./ytdlp-queue');
-const { searchSoundcloudApi } = require('./soundcloud-search');
+const { searchSoundcloudApi, soundcloudAccountApi } = require('./soundcloud-search');
 const { copyStreamToCache } = require('./cache-copy');
 const streamSource = require('./stream-source');
 const ytFast = require('./yt-fast');
@@ -2600,8 +2600,19 @@ const videoArtists = new Map();
 
 // Several artists can share a name. With the artist's channel id (tracks from YouTube / YouTube Music carry it)
 // or the video a track plays, the page is the one of that artist; with only a name it's the best-known namesake.
-async function fetchArtistInfo(artistName, artistId = '', videoId = '') {
+async function fetchArtistInfo(artistName, artistId = '', videoId = '', scAccount = '') {
   const cleanName = (artistName || '').replace(/ - Topic|VEVO|Official|Records/gi, '').trim();
+  // Dig: opened from a SoundCloud song: the uploader's SoundCloud account, the page by name when that fails
+  if (/^[\w-]+$/.test(scAccount)) {
+    const key = `sc:${scAccount.toLowerCase()}`;
+    if (artistCache.has(key)) return artistCache.get(key);
+    const page = await lookupSoundcloudAccount(scAccount).catch(() => null);
+    if (page && page.tracks.length) {
+      artistCache.set(key, page);
+      trimCache(artistCache, 100);
+      return page;
+    }
+  }
   const id = await resolveArtistId(cleanName, artistId, videoId);
   const cacheKey = id ? `id:${id}` : cleanName.toLowerCase();
   if (artistCache.has(cacheKey)) return artistCache.get(cacheKey);
@@ -2664,6 +2675,30 @@ async function lookupYtmArtist(id, cleanName, cacheKey) {
   artistCache.set(cacheKey, result);
   trimCache(artistCache, 100);
   return result;
+}
+
+async function lookupSoundcloudAccount(permalink) {
+  const { user, tracks } = await soundcloudAccountApi(permalink, {
+    fetch: (u) => fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 8000),
+    clientId: () => soundcloudClientId(),
+    resetClientId: () => { scClientIdCache = { id: '', at: 0 }; },
+  });
+  const avatar = String(user.avatar_url || '').replace('-large.', '-t500x500.');
+  return {
+    id: '',
+    name: user.username || permalink,
+    bio: user.description || '',
+    avatar,
+    banner: (user.visuals && user.visuals.visuals && user.visuals.visuals[0] && user.visuals.visuals[0].visual_url) || avatar,
+    fans: user.followers_count || 0,
+    isVerified: !!user.verified,
+    tracks: tracks.map((t) => {
+      scNoStream.set(t.id, !t.playable);
+      return { id: t.id, title: t.title, artist: t.uploader, duration: t.duration, thumbnail: (t.thumbnails[0] && t.thumbnails[0].url) || avatar, url: t.url, platform: 'soundcloud', isCached: false };
+    }),
+    releases: [],
+    albums: [],
+  };
 }
 
 // other artists with the same name, for the chooser on the artist page
@@ -6695,7 +6730,7 @@ const server = http.createServer(guardHandler(async (req, res) => {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ success: false, error: 'Missing artist name' }));
     }
-    const info = await fetchArtistInfo(name, parsedUrl.query.id || '', parsedUrl.query.video || '');
+    const info = await fetchArtistInfo(name, parsedUrl.query.id || '', parsedUrl.query.video || '', parsedUrl.query.sc || '');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ success: true, artist: info }));
   }
