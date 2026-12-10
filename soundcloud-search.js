@@ -53,20 +53,38 @@ async function searchSoundcloudApi(query, limit, opts) {
   return [...uploads, ...rest].map((t) => ({ ...toEntry(t), playable: playable(t) }));
 }
 
+// Every page of a SoundCloud list (next_href), up to `max` items: archive accounts have thousands of uploads
+async function allPages(get, path, max = 5000) {
+  const out = [];
+  for (let next = path; next && out.length < max;) {
+    const page = await get(next);
+    out.push(...((page && page.collection) || []));
+    const href = page && page.next_href;
+    next = href && href.startsWith('https://api-v2.soundcloud.com/') ? href.slice('https://api-v2.soundcloud.com'.length) : '';
+  }
+  return out.slice(0, max);
+}
+
 // Dig: a search naming a SoundCloud account ("SpaceGhostPurrpArchive bloody mary") lists that account's
 // uploads first. SoundCloud's track search barely looks at who uploaded a song, so archive and re-upload
 // accounts showed only a handful of their songs. The other words of the query filter the uploads by title.
 const squash = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-async function accountUploads(query, get) {
+// the account a query names, and the query's other words
+async function namedAccount(query, get) {
   const q = squash(query);
   const users = await get(`/search/users?q=${encodeURIComponent(query)}&limit=5`);
   const user = ((users && users.collection) || []).find((u) => [u.username, u.permalink].some((n) => squash(n).length >= 4 && q.includes(squash(n))));
-  if (!user) return [];
+  if (!user) return null;
   const name = [user.username, user.permalink].map(squash);
-  const words = String(query).split(/\s+/).map(squash).filter((w) => w && !name.some((n) => n.includes(w)));
-  // shortcut: first 200 uploads only, follow next_href if bigger archives need it
-  const page = await get(`/users/${user.id}/tracks?limit=200&linked_partitioning=1`);
-  return ((page && page.collection) || []).filter((t) => t && t.kind === 'track' && words.every((w) => squash(t.title).includes(w)));
+  return { user, words: String(query).split(/\s+/).map(squash).filter((w) => w && !name.some((n) => n.includes(w))) };
+}
+const titled = (words) => (x) => words.every((w) => squash(x.title).includes(w));
+
+async function accountUploads(query, get) {
+  const found = await namedAccount(query, get);
+  if (!found) return [];
+  const all = await allPages(get, `/users/${found.user.id}/tracks?limit=200&linked_partitioning=1`);
+  return all.filter((t) => t && t.kind === 'track' && titled(found.words)(t));
 }
 
 // Dig: a SoundCloud account's page (soundcloud.com/<permalink>) for the artist page: the account and its uploads,
@@ -75,10 +93,58 @@ async function soundcloudAccountApi(permalink, opts) {
   const get = apiGetter(opts);
   const user = await get(`/resolve?url=${encodeURIComponent(`https://soundcloud.com/${permalink}`)}`);
   if (!user || user.kind !== 'user') throw new Error('not a SoundCloud account');
-  // shortcut: first 200 uploads only, follow next_href if bigger archives need it
-  const page = await get(`/users/${user.id}/tracks?limit=200&linked_partitioning=1`);
-  const tracks = ((page && page.collection) || []).filter((t) => t && t.kind === 'track').map((t) => ({ ...toEntry(t), playable: playable(t) }));
+  const all = await allPages(get, `/users/${user.id}/tracks?limit=200&linked_partitioning=1`);
+  const tracks = all.filter((t) => t && t.kind === 'track').map((t) => ({ ...toEntry(t), playable: playable(t) }));
   return { user, tracks };
 }
 
-module.exports = { searchSoundcloudApi, soundcloudAccountApi, soundcloudSearchPlayable: playable };
+// Dig: SoundCloud albums, in the shape of the app's album cards. Opening one asks /api/album-tracks?source=sc.
+const big = (u) => String(u || '').replace('-large.', '-t500x500.');
+function toAlbum(p) {
+  const user = p.user || {};
+  return {
+    id: String(p.id),
+    title: p.title || '',
+    artist: user.username || '',
+    cover: big(p.artwork_url || (p.tracks && p.tracks[0] && p.tracks[0].artwork_url) || user.avatar_url),
+    year: String(p.release_date || p.display_date || p.created_at || '').slice(0, 4),
+    trackCount: p.track_count || 0,
+    type: 'Album',
+    source: 'sc',
+  };
+}
+
+// a search's albums: the albums of an account the query names first (filtered by its other words), then SoundCloud's album search
+async function soundcloudAlbumSearchApi(query, opts) {
+  const get = apiGetter(opts);
+  const [own, found] = await Promise.all([
+    namedAccount(query, get).then((a) => (a ? allPages(get, `/users/${a.user.id}/albums?limit=200&linked_partitioning=1`).then((l) => l.filter(titled(a.words))) : [])).catch(() => []),
+    get(`/search/albums?q=${encodeURIComponent(query)}&limit=20`).then((b) => (b && b.collection) || []),
+  ]);
+  const seen = new Set();
+  return [...own, ...found].filter((p) => p && p.id && !seen.has(p.id) && seen.add(p.id)).map(toAlbum);
+}
+
+async function soundcloudAccountAlbumsApi(permalink, opts) {
+  const get = apiGetter(opts);
+  const user = await get(`/resolve?url=${encodeURIComponent(`https://soundcloud.com/${permalink}`)}`);
+  if (!user || user.kind !== 'user') throw new Error('not a SoundCloud account');
+  return (await allPages(get, `/users/${user.id}/albums?limit=200&linked_partitioning=1`)).filter((p) => p && p.id).map(toAlbum);
+}
+
+// an album's songs: SoundCloud sends the first few whole and only the ids of the rest, fetched 50 at a time
+async function soundcloudAlbumTracksApi(id, opts) {
+  const get = apiGetter(opts);
+  const p = await get(`/playlists/${id}?representation=full`);
+  if (!p || !Array.isArray(p.tracks)) throw new Error('SoundCloud album not found');
+  const byId = new Map(p.tracks.filter((t) => t && t.title).map((t) => [String(t.id), t]));
+  const missing = p.tracks.map((t) => String(t && t.id)).filter((x) => x && !byId.has(x));
+  for (let i = 0; i < missing.length; i += 50) {
+    const got = await get(`/tracks?ids=${missing.slice(i, i + 50).join(',')}`);
+    for (const t of (Array.isArray(got) ? got : [])) if (t && t.id) byId.set(String(t.id), t);
+  }
+  const tracks = p.tracks.map((t) => byId.get(String(t && t.id))).filter(Boolean).map((t) => ({ ...toEntry(t), playable: playable(t) }));
+  return { album: toAlbum(p), tracks };
+}
+
+module.exports = { searchSoundcloudApi, soundcloudAccountApi, soundcloudAlbumSearchApi, soundcloudAccountAlbumsApi, soundcloudAlbumTracksApi, soundcloudSearchPlayable: playable };

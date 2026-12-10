@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { searchSoundcloudApi, soundcloudAccountApi } = require('../soundcloud-search');
+const { searchSoundcloudApi, soundcloudAccountApi, soundcloudAlbumSearchApi, soundcloudAlbumTracksApi } = require('../soundcloud-search');
 const { cacheCopyArgs, copyStreamToCache } = require('../cache-copy');
 
 const tc = (protocol, extra = {}) => ({ url: 'https://api-v2.soundcloud.com/media/x', format: { protocol, mime_type: 'audio/mpeg' }, snipped: false, ...extra });
@@ -100,6 +100,45 @@ test('Dig: a SoundCloud account page lists its uploads, unplayable ones marked',
   assert.match(asked[1], /\/users\/77\/tracks\?limit=200/);
   assert.deepEqual(tracks.map((t) => [t.id, t.playable]), [['1', true], ['2', false]]);
   await assert.rejects(soundcloudAccountApi('x', { clientId: async () => 'C', fetch: async () => respond({ kind: 'track', id: 1 }) }));
+});
+
+test('Dig: account uploads follow every page, past 200', async () => {
+  const base = 'https://api-v2.soundcloud.com';
+  const { tracks } = await soundcloudAccountApi('arch', {
+    clientId: async () => 'C',
+    fetch: async (u) => {
+      if (u.includes('/resolve?')) return respond({ kind: 'user', id: 7, username: 'Arch' });
+      if (u.includes('offset=2')) return respond({ collection: [hit(3)], next_href: null });
+      return respond({ collection: [hit(1), hit(2)], next_href: `${base}/users/7/tracks?offset=2&limit=200` });
+    },
+  });
+  assert.deepEqual(tracks.map((t) => t.id), ['1', '2', '3']);
+});
+
+test('Dig: SoundCloud albums in search (named account first) and an album fills the songs it only sent as ids', async () => {
+  const album = (id, title, o = {}) => ({ id, title, kind: 'playlist', track_count: 2, release_date: '2012-05-01T00:00:00Z', user: { username: 'Arch', avatar_url: 'https://i1.sndcdn.com/av-large.jpg' }, ...o });
+  const albums = await soundcloudAlbumSearchApi('arch blackland', {
+    clientId: async () => 'C',
+    fetch: async (u) => {
+      if (u.includes('/search/users')) return respond({ collection: [{ id: 7, username: 'Arch', permalink: 'arch' }] });
+      if (u.includes('/users/7/albums')) return respond({ collection: [album(1, 'Blackland Radio'), album(2, 'Other')] });
+      return respond({ collection: [album(9, 'Blackland covers'), album(1, 'Blackland Radio')] });
+    },
+  });
+  assert.deepEqual(albums.map((a) => a.id), ['1', '9']);
+  assert.deepEqual({ ...albums[0] }, { id: '1', title: 'Blackland Radio', artist: 'Arch', cover: 'https://i1.sndcdn.com/av-t500x500.jpg', year: '2012', trackCount: 2, type: 'Album', source: 'sc' });
+
+  const asked = [];
+  const out = await soundcloudAlbumTracksApi('1', {
+    clientId: async () => 'C',
+    fetch: async (u) => {
+      asked.push(u);
+      if (u.includes('/playlists/1')) return respond(album(1, 'Blackland Radio', { tracks: [hit(5), { id: 6 }, { id: 4 }] }));
+      return respond([hit(4), hit(6, { policy: 'SNIP' })]);
+    },
+  });
+  assert.match(asked[1], /\/tracks\?ids=6,4&client_id=C$/);
+  assert.deepEqual(out.tracks.map((t) => [t.id, t.playable]), [['5', true], ['6', false], ['4', true]]);
 });
 
 test('cache copy: stream copy first, Opus output, browser user agent for http', () => {

@@ -19,7 +19,7 @@ const ytmArtist = require('./ytm-artist');
 const libraryPages = require('./library-pages');
 const recommendCore = require('./recommend-core');
 const { createTaskQueue, lowerPriority } = require('./ytdlp-queue');
-const { searchSoundcloudApi, soundcloudAccountApi } = require('./soundcloud-search');
+const { searchSoundcloudApi, soundcloudAccountApi, soundcloudAlbumSearchApi, soundcloudAccountAlbumsApi, soundcloudAlbumTracksApi } = require('./soundcloud-search');
 const { copyStreamToCache } = require('./cache-copy');
 const streamSource = require('./stream-source');
 const ytFast = require('./yt-fast');
@@ -608,12 +608,7 @@ async function soundcloudPlayableIds(ids) {
 // fails. Resolves to the flat-search JSON yt-dlp would print ({ entries }).
 async function soundcloudFlatSearch(query, limit, priority, reason, keepUnplayable = false) {
   try {
-    const entries = await searchSoundcloudApi(query, limit, {
-      keepUnplayable,
-      fetch: (u) => fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 8000),
-      clientId: () => soundcloudClientId(),
-      resetClientId: () => { scClientIdCache = { id: '', at: 0 }; },
-    });
+    const entries = await searchSoundcloudApi(query, limit, { ...SC_API, keepUnplayable });
     return { entries };
   } catch (e) {
     try { logger.log('warn', `SoundCloud api search failed, using yt-dlp: ${String(e && e.message || e).slice(0, 200)}`); } catch (_) {}
@@ -2677,12 +2672,20 @@ async function lookupYtmArtist(id, cleanName, cacheKey) {
   return result;
 }
 
+// how soundcloud-search.js reaches SoundCloud's api
+const SC_API = {
+  fetch: (u) => fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 8000),
+  clientId: () => soundcloudClientId(),
+  resetClientId: () => { scClientIdCache = { id: '', at: 0 }; },
+};
+// a song from soundcloud-search.js as the app's track; the ones SoundCloud won't stream play from YouTube
+function scAppTrack(t, cover = '') {
+  scNoStream.set(t.id, !t.playable);
+  return { id: t.id, title: t.title, artist: t.uploader, duration: t.duration, thumbnail: (t.thumbnails[0] && t.thumbnails[0].url) || cover, url: t.url, platform: 'soundcloud', isCached: false };
+}
+
 async function lookupSoundcloudAccount(permalink) {
-  const { user, tracks } = await soundcloudAccountApi(permalink, {
-    fetch: (u) => fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 8000),
-    clientId: () => soundcloudClientId(),
-    resetClientId: () => { scClientIdCache = { id: '', at: 0 }; },
-  });
+  const { user, tracks } = await soundcloudAccountApi(permalink, SC_API);
   const avatar = String(user.avatar_url || '').replace('-large.', '-t500x500.');
   return {
     id: '',
@@ -2692,10 +2695,7 @@ async function lookupSoundcloudAccount(permalink) {
     banner: (user.visuals && user.visuals.visuals && user.visuals.visuals[0] && user.visuals.visuals[0].visual_url) || avatar,
     fans: user.followers_count || 0,
     isVerified: !!user.verified,
-    tracks: tracks.map((t) => {
-      scNoStream.set(t.id, !t.playable);
-      return { id: t.id, title: t.title, artist: t.uploader, duration: t.duration, thumbnail: (t.thumbnails[0] && t.thumbnails[0].url) || avatar, url: t.url, platform: 'soundcloud', isCached: false };
-    }),
+    tracks: tracks.map((t) => scAppTrack(t, avatar)),
     releases: [],
     albums: [],
   };
@@ -5434,6 +5434,15 @@ function fetchItunesJson(url) {
 
 async function handleAlbumSearch(req, res, parsedUrl) {
   const q = (parsedUrl.query.q || '').trim();
+  // Dig: searching SoundCloud shows SoundCloud's albums
+  if (q && parsedUrl.query.platform === 'soundcloud') {
+    const key = `sc-search:${q.toLowerCase()}`;
+    let albums = getAlbumCache(key);
+    if (!albums) albums = await soundcloudAlbumSearchApi(q, SC_API).catch(() => []);
+    if (albums.length) setAlbumCache(key, albums);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ success: true, albums }));
+  }
 
   if (!q) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -5570,6 +5579,17 @@ async function handleAlbumSearch(req, res, parsedUrl) {
 
 async function handleArtistAlbums(req, res, parsedUrl) {
   const name = (parsedUrl.query.name || '').trim();
+  // Dig: a SoundCloud account's page: its SoundCloud albums (the albums by name when SoundCloud can't be reached)
+  const sc = String(parsedUrl.query.sc || '');
+  if (/^[\w-]+$/.test(sc)) {
+    const key = `sc-albums:${sc.toLowerCase()}`;
+    let albums = getAlbumCache(key);
+    if (!albums) albums = await soundcloudAccountAlbumsApi(sc, SC_API).then((a) => { setAlbumCache(key, a); return a; }).catch(() => null);
+    if (albums) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ success: true, albums }));
+    }
+  }
   if (!name) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ success: true, albums: [] }));
@@ -5765,11 +5785,24 @@ async function handleSongAlbum(req, res, parsedUrl) {
   }
 }
 
+// Dig: a SoundCloud album's songs, playable as they are (or from YouTube, like the search's)
+async function handleSoundcloudAlbum(res, id) {
+  const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  if (!/^\d+$/.test(id)) return send(400, { success: false, error: 'Invalid album id' });
+  try {
+    const { album, tracks } = await soundcloudAlbumTracksApi(id, SC_API);
+    return send(200, { success: true, album, tracks: tracks.map((t) => ({ ...scAppTrack(t, album.cover), album: album.title })) });
+  } catch (e) {
+    return send(502, { success: false, error: 'SoundCloud album unavailable' });
+  }
+}
+
 async function handleAlbumTracks(req, res, parsedUrl) {
   const id = (parsedUrl.query.id || '').trim();
   const title = (parsedUrl.query.title || '').trim();
   const artist = (parsedUrl.query.artist || '').trim();
   if (parsedUrl.query.source === 'ytm') return handleYtmAlbum(res, id);
+  if (parsedUrl.query.source === 'sc') return handleSoundcloudAlbum(res, id);
   const source = parsedUrl.query.source === 'deezer' ? 'deezer' : 'itunes';
   if ((id && !/^\d+$/.test(id)) || (!id && !title)) {
     res.writeHead(400, { 'Content-Type': 'application/json' });

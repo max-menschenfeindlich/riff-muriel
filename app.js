@@ -7804,7 +7804,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const runId = ++currentAlbumRunId;
     const isMix = album.type === 'Daily Mix';
     // Dig: a YouTube Music album's songs are videos already: they play as they are, like a mix's
-    const direct = isMix || album.source === 'ytm';
+    const direct = isMix || album.source === 'ytm' || album.source === 'sc';
     const kind = album.type || 'Album';
 
     state.previousView = state.currentView;
@@ -8049,7 +8049,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!container) return;
 
     try {
-      const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(query)}&platform=${state.platform}`);
       const data = await res.json();
       if (state.searchToken !== token) return;
       if (!data || !data.success || !Array.isArray(data.albums) || data.albums.length === 0) {
