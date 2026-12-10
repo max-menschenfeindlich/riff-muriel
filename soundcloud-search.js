@@ -29,21 +29,42 @@ function toEntry(t) {
 
 // opts: { fetch(url) -> Response, clientId() -> Promise<string>, resetClientId(), keepUnplayable }
 async function searchSoundcloudApi(query, limit, opts) {
-  const ask = async () => {
-    const cid = await opts.clientId();
-    // ask for more than needed: a good share of the hits can be previews or DRM-only
-    const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&limit=${Math.min(50, Math.max(1, limit) * 3)}&client_id=${cid}`;
-    return opts.fetch(url);
+  const get = async (path) => {
+    const ask = async () => opts.fetch(`https://api-v2.soundcloud.com${path}&client_id=${await opts.clientId()}`);
+    let r = await ask();
+    // the client_id rotates now and then: read it again once
+    if (r && (r.status === 401 || r.status === 403) && opts.resetClientId) { opts.resetClientId(); r = await ask(); }
+    if (!r || !r.ok) throw new Error(`SoundCloud search answered ${r ? r.status : 'nothing'}`);
+    return r.json();
   };
-  let r = await ask();
-  // the client_id rotates now and then: read it again once
-  if (r && (r.status === 401 || r.status === 403) && opts.resetClientId) { opts.resetClientId(); r = await ask(); }
-  if (!r || !r.ok) throw new Error(`SoundCloud search answered ${r ? r.status : 'nothing'}`);
-  const body = await r.json();
+  const isTrack = (t) => t && (t.kind === 'track' || t.kind === undefined);
+  // ask for more than needed: a good share of the hits can be previews or DRM-only
+  const [body, uploads] = await Promise.all([
+    get(`/search/tracks?q=${encodeURIComponent(query)}&limit=${Math.min(50, Math.max(1, limit) * 3)}`),
+    opts.keepUnplayable ? accountUploads(query, get).catch(() => []) : [],
+  ]);
   if (!body || !Array.isArray(body.collection)) throw new Error('SoundCloud search: unexpected answer');
   // keepUnplayable (Dig): the search page lists them too, marked playable: false (they play from YouTube)
-  return body.collection.filter((t) => t && (t.kind === 'track' || t.kind === undefined) && (opts.keepUnplayable || playable(t)))
-    .slice(0, limit).map((t) => ({ ...toEntry(t), playable: playable(t) }));
+  const found = body.collection.filter((t) => isTrack(t) && (opts.keepUnplayable || playable(t)));
+  const seen = new Set(uploads.map((t) => String(t.id)));
+  const rest = found.filter((t) => !seen.has(String(t.id))).slice(0, Math.max(0, limit - uploads.length));
+  return [...uploads, ...rest].map((t) => ({ ...toEntry(t), playable: playable(t) }));
+}
+
+// Dig: a search naming a SoundCloud account ("SpaceGhostPurrpArchive bloody mary") lists that account's
+// uploads first. SoundCloud's track search barely looks at who uploaded a song, so archive and re-upload
+// accounts showed only a handful of their songs. The other words of the query filter the uploads by title.
+const squash = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+async function accountUploads(query, get) {
+  const q = squash(query);
+  const users = await get(`/search/users?q=${encodeURIComponent(query)}&limit=5`);
+  const user = ((users && users.collection) || []).find((u) => [u.username, u.permalink].some((n) => squash(n).length >= 4 && q.includes(squash(n))));
+  if (!user) return [];
+  const name = [user.username, user.permalink].map(squash);
+  const words = String(query).split(/\s+/).map(squash).filter((w) => w && !name.some((n) => n.includes(w)));
+  // shortcut: first 200 uploads only, follow next_href if bigger archives need it
+  const page = await get(`/users/${user.id}/tracks?limit=200&linked_partitioning=1`);
+  return ((page && page.collection) || []).filter((t) => t && t.kind === 'track' && words.every((w) => squash(t.title).includes(w)));
 }
 
 module.exports = { searchSoundcloudApi, soundcloudSearchPlayable: playable };

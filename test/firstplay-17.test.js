@@ -60,6 +60,31 @@ test('SoundCloud search reads the client id again once when it is refused, and f
   await assert.rejects(searchSoundcloudApi('x', 1, { fetch: async () => respond({ nope: 1 }), clientId: async () => 'C' }));
 });
 
+test('Dig: a search naming a SoundCloud account lists its uploads first, filtered by the other words', async () => {
+  const asked = [];
+  const out = await searchSoundcloudApi('SpaceGhostPurrpArchive bloody mary', 5, {
+    keepUnplayable: true,
+    clientId: async () => 'C',
+    fetch: async (u) => {
+      asked.push(u);
+      if (u.includes('/search/users')) return respond({ collection: [{ id: 77, username: 'SpaceGhostPurrp Archive', permalink: 'spaceghostpurrparchive' }] });
+      if (u.includes('/users/77/tracks')) return respond({ collection: [hit(1, { title: 'Bloody Mary (2011)' }), hit(2, { title: 'Other song' }), hit(3, { title: 'BLOODY MARY pt 2' })] });
+      return respond({ collection: [hit(3), hit(4)] });
+    },
+  });
+  assert.deepEqual(out.map((t) => t.id), ['1', '3', '4']);
+  // no account named in the query: track search only
+  const plain = await searchSoundcloudApi('bloody mary', 5, {
+    keepUnplayable: true,
+    clientId: async () => 'C',
+    fetch: async (u) => (u.includes('/search/users') ? respond({ collection: [{ id: 8, username: 'someone', permalink: 'someone' }] }) : respond({ collection: [hit(4)] })),
+  });
+  assert.deepEqual(plain.map((t) => t.id), ['4']);
+  // the account lookup failing never breaks the search
+  const failing = await searchSoundcloudApi('x y', 5, { keepUnplayable: true, clientId: async () => 'C', fetch: async (u) => (u.includes('/search/users') ? respond({}, 500) : respond({ collection: [hit(4)] })) });
+  assert.deepEqual(failing.map((t) => t.id), ['4']);
+});
+
 test('cache copy: stream copy first, Opus output, browser user agent for http', () => {
   const a = cacheCopyArgs('https://rr1.googlevideo.com/videoplayback?x=1', '/c/id.temp.opus', 'copy');
   assert.deepEqual(a.slice(a.indexOf('-vn')), ['-vn', '-map', '0:a:0', '-c:a', 'copy', '-f', 'opus', '/c/id.temp.opus']);
