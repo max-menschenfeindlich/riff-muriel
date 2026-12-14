@@ -9282,3 +9282,43 @@ body.cd3d-on #cover-container { display: none !important; }
 .offline-list-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 12px; border: none; text-align: left; cursor: pointer; color: var(--md-sys-color-on-surface); background: color-mix(in srgb, var(--md-sys-color-on-surface-solid, #fff) 6%, transparent); }
 .offline-list-name { font-weight: 600; }
 .offline-list-sub { font-size: .85em; color: var(--md-sys-color-on-surface-variant); }
+
+.queue-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.queue-reshuffle { padding: 4px 12px !important; font-size: 13px !important; }
+.queue-reshuffle.active { color: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); }
+/* swipe a song left to queue it */
+.track-row { position: relative; }
+.track-row.swipe-queue-armed { box-shadow: inset -4px 0 0 var(--md-sys-color-primary); }
+
+/* Dig: equalizer presets */
+.eq-presets-block { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+.eq-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.eq-preset { cursor: pointer; border: none; font: inherit; }
+
+/* Dig: downloading right now: the same arrow, pulsing */
+.track-row.is-downloading .track-row-title::after {
+  content: ''; display: inline-block; width: 12px; height: 12px; margin-left: 6px; vertical-align: -1px;
+  background-color: var(--md-sys-color-on-surface-variant);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3V7z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3V7z'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation: digDownloading 1s ease-in-out infinite alternate;
+}
+@keyframes digDownloading { from { opacity: .25; } to { opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .track-row.is-downloading .track-row-title::after { animation: none; opacity: .6; } }
+/* a downloaded playlist / album: its Download button turns into a filled arrow */
+.is-offline svg { fill: currentColor; }
+
+/* Dig: the Library tab exists on the phone only */
+.nav-library-tab { display: none !important; }
+.library-body { display: flex; flex-direction: column; gap: 4px; padding-bottom: 24px; }
+.library-row { display: flex; align-items: center; gap: 12px; padding: 8px 6px; border: none; border-radius: 12px; background: transparent; color: var(--md-sys-color-on-surface); text-align: left; cursor: pointer; font: inherit; }
+.library-row:active { background: color-mix(in srgb, var(--md-sys-color-on-surface-solid, #fff) 8%, transparent); }
+.library-icon { width: 52px; height: 52px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; color: var(--md-sys-color-on-primary-container); background: var(--md-sys-color-primary-container); }
+.library-cover { width: 52px; height: 52px; border-radius: 10px; overflow: hidden; flex: 0 0 auto; }
+.library-text { display: flex; flex-direction: column; min-width: 0; }
+.library-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.library-text span { font-size: .85em; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 4px; }
+.library-section-head { display: flex; align-items: center; justify-content: space-between; margin: 16px 6px 6px; font-weight: 700; font-size: 1.1em; }
+.library-dl { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--md-sys-color-primary); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3V7z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3V7z'/%3E%3C/svg%3E") center / contain no-repeat; }
+
+.sp-tile-artist .sp-tile-art { border-radius: 50%; overflow: hidden; }

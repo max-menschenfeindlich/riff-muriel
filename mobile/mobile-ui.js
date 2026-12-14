@@ -11,9 +11,27 @@
   if (!localStorage.getItem('muriel_font_scale')) localStorage.setItem('muriel_font_scale', '80');
   const Engine = window.MurielAudioEngine;
   if (!Engine) return;
-  Engine.prototype.init = function (audioElement) { this.__element = audioElement || this.__element; };
+  // Dig: Android keeps Web Audio playing in the background, so there the equalizer and effects work: the song
+  // goes through the Web Audio graph from the first time they're changed from flat (until then, and on iPhone,
+  // the plain <audio> element as before)
+  const android = /Android/i.test(navigator.userAgent);
+  if (android) document.documentElement.classList.add('is-android');
+  const realInit = Engine.prototype.init, realVolume = Engine.prototype._applyMasterVolume, realSettings = Engine.prototype.setAudioSettings;
+  Engine.prototype.init = function (audioElement) {
+    this.__element = audioElement || this.__element;
+    if (android && (this.ctx || this.__graphWanted)) return realInit.call(this, this.__element);
+  };
+  Engine.prototype.setAudioSettings = function (settings) {
+    const r = realSettings.call(this, settings);
+    if (android && !this.ctx && this.isModified && this.isModified()) {
+      this.__graphWanted = true;
+      if (this.__element) { try { realInit.call(this, this.__element); realSettings.call(this, settings); } catch (e) {} }
+    }
+    return r;
+  };
   // iOS ignores element.volume (hardware buttons own it); mute still works
   Engine.prototype._applyMasterVolume = function () {
+    if (this.ctx) return realVolume.call(this);
     if (this.__element) this.__element.muted = !!this.isMuted || this.volume === 0;
   };
 })();

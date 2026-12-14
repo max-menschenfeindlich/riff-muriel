@@ -578,6 +578,11 @@ html.is-mobile .audio-tab[data-audio-tab="eq"],
 html.is-mobile .audio-panel[data-audio-panel="enhance"],
 html.is-mobile .audio-panel[data-audio-panel="effects"],
 html.is-mobile .audio-panel[data-audio-panel="eq"] { display: none !important; }
+/* Dig: Android plays the equalizer and effects (mobile-ui.js) */
+html.is-mobile.is-android .audio-tab[data-audio-tab="effects"],
+html.is-mobile.is-android .audio-tab[data-audio-tab="eq"] { display: flex !important; }
+html.is-mobile.is-android .audio-panel.active[data-audio-panel="effects"],
+html.is-mobile.is-android .audio-panel.active[data-audio-panel="eq"] { display: flex !important; }
 
 /* no color-mix() in old Android WebViews (see the end of styles.css) */
 @supports not (color: color-mix(in srgb, red 50%, transparent)) {
@@ -604,3 +609,14 @@ html.is-mobile .app-icon-picker-grid { grid-template-columns: repeat(auto-fill, 
 /* song radio (#28): the queue's "Radio · song" label a little roomier for a finger */
 html.is-mobile .queue-radio-label { margin: 2px 0 10px; padding: 6px 12px 6px 10px; }
 html.is-mobile .track-row .btn-row-remove-local { display: none !important; }
+
+/* Dig: three tabs like Spotify: Home, Library, Settings (liked songs, history, files, playlists, albums and
+   artists are in Library) */
+html.is-mobile .nav-library-tab { display: flex !important; }
+html.is-mobile #nav-favorites,
+html.is-mobile #nav-history,
+html.is-mobile #nav-local,
+html.is-mobile #nav-albums,
+html.is-mobile #nav-artists,
+html.is-mobile #nav-listenlist,
+html.is-mobile #btn-toggle-playlists-drawer { display: none !important; }

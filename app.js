@@ -3945,6 +3945,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         state.queueIndex = 0;
       }
       state.queueHistory = [state.queueIndex];
+      state.unshuffled = [...state.queue];
+      if (state.isShuffle) shuffleUpcoming();
+    } else if (state.queue[state.queueIndex] === track) {
+      // this very entry (Next / a queued copy): not the first song with the same id
     } else {
       const existingIndex = state.queue.findIndex(t => isSameTrack(t, track));
       if (existingIndex === -1) {
@@ -6700,7 +6704,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function queueFinished() {
     const q = state.queue;
     if (state.repeatMode !== 'off' || state.myWaveActive || !q.length) return false;
-    if (!state.isShuffle) return state.queueIndex >= q.length - 1;
+    if (!state.shuffleByPick) return state.queueIndex >= q.length - 1;
     if (shuffleBag.next.some(t => q.indexOf(t) >= 0 && t !== q[state.queueIndex])) return false;
     const played = shuffleBag.queue === q ? shuffleBag.played : new Set();
     return q.every((t, i) => i === state.queueIndex || played.has(t));
@@ -6718,7 +6722,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function peekNextQueueTrack() {
     const q = state.queue || [];
     if (!q.length || state.queueIndex < 0 || state.queueIndex >= q.length) return null;
-    if (state.isShuffle) {
+    if (state.shuffleByPick) {
       if (q.length < 2) return null;
       return planShuffleNext();
     }
@@ -6770,7 +6774,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    if (state.isShuffle) {
+    if (state.shuffleByPick) { // shortcut: the old random-pick shuffle, unused since shuffle reorders the queue
       const nextIdx = pickShuffleIndex();
       state.queueIndex = nextIdx;
       recordPlayedIndex(nextIdx);
@@ -6913,7 +6917,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       updatePlayPauseButton(true, false);
       // phones warm up the next two songs (staggered) so skipping or a slow network never leaves a gap;
       // the computer looks up only the next one, near the end of this one (prefetchNextQueueTrack, #16)
-      const upcoming = !isPhoneApp ? [] : state.isShuffle ? [planShuffleNext()] : [1, 2].map(ahead => state.queue && state.queue[state.queueIndex + ahead]);
+      const upcoming = !isPhoneApp ? [] : [1, 2].map(ahead => state.queue && state.queue[state.queueIndex + ahead]);
       upcoming.forEach((nextTrack, k) => {
         if (nextTrack && nextTrack.url && nextTrack.platform !== 'local') {
           setTimeout(() => {
@@ -7375,7 +7379,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         return !!normT && (normT === normA || normT.includes(normA) || normA.includes(normT));
       });
 
-      if (!isExactOrPrefix && !isTopTrackArtist) {
+      // Dig: an artist the lookup really found (an id, fans), or whose songs top the results: the lookup
+      // answers with the query itself as a name when it finds nobody, which showed a made-up artist
+      const found = !!(artist.id || Number(artist.fans) > 0 || artist.isVerified);
+      if (!isTopTrackArtist && !(isExactOrPrefix && found)) {
         return;
       }
 
@@ -8595,42 +8602,62 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   renderBlockedSettings();
 
+  // Dig: Add to queue like Spotify's: after the songs you queued, before the rest; any song, as often as you
+  // like (a copy, so the list's own entry isn't taken for one you queued)
+  function addToQueue(track) {
+    if (!track) return;
+    const song = { ...track };
+    if (!state.queue.length || state.queueIndex < 0) { state.queue.push(song); state.queueIndex = state.queue.length - 1; playTrack(song); return; }
+    let at = state.queueIndex + 1;
+    while (at < state.queue.length && userQueued.has(state.queue[at])) at++;
+    state.queue.splice(at, 0, song);
+    userQueued.add(song);
+    if (state.unshuffled) state.unshuffled.push(song);
+    state.nextTrackPrefetched = false;
+    updateQueueBadge();
+    scheduleQueueSave();
+    showToast(Tm('Added to queue'), 'success');
+  }
+
+  if (isPhoneApp) {
+    let sw = null;
+    document.addEventListener('touchstart', (e) => {
+      const row = e.target.closest && e.target.closest('.track-row');
+      sw = row && row.__track && !e.target.closest('button, input') ? { row, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, live: false } : null;
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      if (!sw) return;
+      const dx = e.touches[0].clientX - sw.x, dy = e.touches[0].clientY - sw.y;
+      if (!sw.live && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // scrolling
+      if (dx < -12 && Math.abs(dx) > Math.abs(dy)) sw.live = true;
+      if (sw.live) { sw.dx = Math.max(-110, Math.min(0, dx)); sw.row.style.transform = `translateX(${sw.dx}px)`; sw.row.classList.toggle('swipe-queue-armed', sw.dx <= -70); }
+    }, { passive: true });
+    const end = () => {
+      if (!sw) return;
+      const { row, dx, live } = sw;
+      sw = null;
+      if (!live) return;
+      row.style.transition = 'transform .18s ease';
+      row.style.transform = '';
+      row.classList.remove('swipe-queue-armed');
+      setTimeout(() => { row.style.transition = ''; }, 200);
+      row.__swiped = Date.now(); // the click the swipe ends with doesn't play the song
+      if (dx <= -70) addToQueue(row.__track);
+    };
+    document.addEventListener('touchend', end);
+    document.addEventListener('touchcancel', end);
+    document.addEventListener('click', (e) => {
+      const row = e.target.closest && e.target.closest('.track-row');
+      if (row && row.__swiped && Date.now() - row.__swiped < 400) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+  }
+
   function openTrackContextMenu(x, y, track, context, row) {
     closeTrackContextMenu();
     const isFav = state.favorites.some(f => isSameSong(f, track));
     const items = [
       { label: 'Play', run: () => (row ? row.click() : playTrack(track)) }, // no row: the playing song's own ⋯
-      { label: 'Play next', run: () => {
-        if (!state.queue.length || state.queueIndex < 0) { playTrack(track); return; }
-        // in place: the queue stays the same array, so shuffle's "already heard" list and a My Wave top-up
-        // still loading for it both keep going
-        for (let i = state.queue.length - 1; i > state.queueIndex; i--) {
-          if (isSameTrack(state.queue[i], track)) state.queue.splice(i, 1);
-        }
-        state.queue.splice(state.queueIndex + 1, 0, track);
-        userQueued.add(track);
-        shuffleBag.next.unshift(track);
-        updateQueueBadge();
-        showToast(Tm('Playing next'), 'success');
-      } },
-      { label: 'Add to queue', run: () => {
-        // only songs still to come count: one that already played is queued again
-        const upcoming = state.queue.findIndex((t, i) => i > state.queueIndex && isSameTrack(t, track));
-        if (upcoming >= 0 || (state.queue[state.queueIndex] && isSameTrack(state.queue[state.queueIndex], track))) {
-          showToast(Tm('Already in the queue'), 'info');
-          return;
-        }
-        if (state.queueIndex < 0) state.queue.push(track);
-        else {
-          let at = state.queueIndex + 1;
-          while (at < state.queue.length && userQueued.has(state.queue[at])) at++;
-          state.queue.splice(at, 0, track);
-          shuffleBag.next.push(track);
-        }
-        userQueued.add(track);
-        updateQueueBadge();
-        showToast(Tm('Added to queue'), 'success');
-      } },
+      { label: 'Add to queue', run: () => addToQueue(track) },
       ...(songRadioEnabled() ? [{ label: 'Start radio', run: () => startSongRadio([track]) }] : []),
       { label: 'Add to playlist…', run: () => openAddToPlaylistModal(track) },
       { label: isFav ? 'Remove from favorites' : 'Add to favorites', run: () => {
@@ -8756,6 +8783,7 @@ document.addEventListener('DOMContentLoaded', async () => {
            if (container._hasInitialRendered) row.style.animation = 'none';
          }
          if (container._downloaded) row.classList.toggle('is-downloaded', !!container._downloaded[idx]);
+         else if (window.__digOffline) window.__digOffline.mark(row);
          next.set(idx, row);
          fragment.appendChild(row);
       }
@@ -9508,7 +9536,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     for (; i < q.length; i++) rest.push(i);
     if (rest.length) {
       const from = state.queueFrom ? Tf('Next from: {0}', T(state.queueFrom)) : T('Next up');
-      html += head(state.isShuffle ? `${from} · ${T('shuffled')}` : from) + rest.slice(0, QUEUE_SHOWN_MAX).map((k) => row(q[k], k, true)).join('');
+      html += `<div class="queue-section-head queue-head-row"><span>${escapeHtml(from)}</span><button type="button" class="btn-outline-pill queue-reshuffle${state.isShuffle ? ' active' : ''}" aria-pressed="${state.isShuffle}">${escapeHtml(state.isShuffle ? T('Reshuffle') : T('Shuffle'))}</button></div>` + rest.slice(0, QUEUE_SHOWN_MAX).map((k) => row(q[k], k, true)).join('');
       if (rest.length > QUEUE_SHOWN_MAX) html += `<div class="queue-more">${escapeHtml(Tf('and {0} more', rest.length - QUEUE_SHOWN_MAX))}</div>`;
     }
     box.innerHTML = html || `<div class="empty-hint">${escapeHtml(T('Nothing in the queue'))}</div>`;
@@ -9517,12 +9545,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     const box = el.queueTracksList;
     const indexOf = (node) => Number(node.closest('.queue-row').dataset.i);
     box.addEventListener('click', (e) => {
+      if (e.target.closest('.queue-reshuffle')) { reshuffleQueue(); renderQueueView(); return; }
       const r = e.target.closest('.queue-row');
       if (!r || e.target.closest('.queue-row-handle')) return;
       const i = indexOf(r);
       if (e.target.closest('.queue-row-remove')) {
         if (i <= state.queueIndex) return;
         state.queue.splice(i, 1);
+        state.nextTrackPrefetched = false;
+        scheduleQueueSave();
         updateQueueBadge();
         renderQueueView();
         return;
@@ -10133,8 +10164,61 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // Dig: the Library tab: liked songs, downloads, history, your files, then your playlists, albums and artists
+  function renderLibraryView() {
+    const body = document.getElementById('library-body');
+    if (!body) return;
+    const off = safeJson('muriel_offline_lists', {}) || {};
+    const icon = {
+      heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
+      down: '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>',
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+      later: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+      album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+      artist: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    };
+    const svg = (k) => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon[k]}</svg>`;
+    const savedAlbums = getSavedAlbums();
+    const shortcut = (view, k, name, sub) => `<button type="button" class="library-row" data-view="${view}"><span class="library-icon">${svg(k)}</span><span class="library-text"><b>${escapeHtml(T(name))}</b>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</span></button>`;
+    const nFav = (state.favorites || []).length;
+    const nOff = Object.keys(off).length;
+    body.innerHTML = shortcut('favorites', 'heart', 'Liked songs', Tf('{0} songs', nFav))
+      + (nOff ? shortcut('local', 'down', 'Downloads', Tf('{0} downloaded', nOff)) : '')
+      + shortcut('history', 'clock', 'Recently played', '')
+      + shortcut('listenlist', 'later', 'Listenlist', '')
+      + shortcut('albums', 'album', 'Albums', Array.isArray(savedAlbums) && savedAlbums.length ? Tf('{0} saved', savedAlbums.length) : '')
+      + shortcut('artists', 'artist', 'Artists', '')
+      + shortcut('local', 'file', 'My files', '')
+      + `<div class="library-section-head"><span>${escapeHtml(T('Playlists'))}</span><button type="button" class="btn-outline-pill library-new-pl">${escapeHtml(T('New playlist'))}</button></div>
+         <div class="library-playlists"></div>`;
+    const list = body.querySelector('.library-playlists');
+    (state.playlists || []).forEach((pl) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'library-row library-pl';
+      b.dataset.pl = pl.id;
+      const cover = document.createElement('span');
+      cover.className = 'library-cover';
+      renderPlaylistCover(cover, pl, 96);
+      const n = (pl.tracks || []).length;
+      const isOff = !!off[`playlist:${pl.id}`];
+      b.append(cover);
+      b.insertAdjacentHTML('beforeend', `<span class="library-text"><b>${escapeHtml(pl.name || 'Untitled')}</b><span>${isOff ? '<i class="library-dl" aria-label="' + escapeHtml(T('Downloaded')) + '"></i>' : ''}${escapeHtml(Tf('Playlist · {0} songs', n))}</span></span>`);
+      list.appendChild(b);
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest && e.target.closest('#library-body .library-row, #library-body .library-new-pl');
+    if (!row) return;
+    if (row.classList.contains('library-new-pl')) { if (el.btnNewPlaylist) el.btnNewPlaylist.click(); return; }
+    if (row.dataset.pl) openPlaylistDetail(row.dataset.pl);
+    else if (row.dataset.view) switchView(row.dataset.view);
+  });
+
   function renderPlaylistsList() {
     renderHomePlaylists();
+    if (state.currentView === 'library') renderLibraryView();
     if (!el.playlistsList) return;
     el.playlistsList.innerHTML = '';
     if (!state.playlists || state.playlists.length === 0) {
@@ -11042,15 +11126,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     requestAnimationFrame(() => {
       document.querySelectorAll('.no-enter-anim').forEach(c => c.classList.remove('no-enter-anim'));
-      [el.viewDiscover, el.viewFavorites, el.viewAlbums, document.getElementById('view-artists'), document.getElementById('view-listenlist'), el.viewLocal, el.viewHistory, el.viewQueue, el.viewPlaylistDetail, el.viewAlbum, el.viewArtist, el.viewSettings].forEach(v => {
+      [document.getElementById('view-library'), el.viewDiscover, el.viewFavorites, el.viewAlbums, document.getElementById('view-artists'), document.getElementById('view-listenlist'), el.viewLocal, el.viewHistory, el.viewQueue, el.viewPlaylistDetail, el.viewAlbum, el.viewArtist, el.viewSettings].forEach(v => {
         if (v) v.classList.remove('active');
       });
 
-        [el.navDiscover, el.navFavorites, el.navAlbums, document.getElementById('nav-artists'), document.getElementById('nav-listenlist'), el.navLocal, el.navHistory, el.navQueue, el.navSettings].forEach(n => {
+        [document.getElementById('nav-library'), el.navDiscover, el.navFavorites, el.navAlbums, document.getElementById('nav-artists'), document.getElementById('nav-listenlist'), el.navLocal, el.navHistory, el.navQueue, el.navSettings].forEach(n => {
           if (n) n.classList.remove('active');
         });
 
-          if (viewName === 'discover') {
+          // Dig: on the phone, everything you keep sits under one Library tab (like Spotify's)
+          const libNav = document.getElementById('nav-library');
+          if (libNav && isPhoneApp && ['library', 'favorites', 'albums', 'listenlist', 'artists', 'local', 'history', 'playlist-detail'].includes(viewName)) libNav.classList.add('active');
+          if (viewName === 'library') {
+            const v = document.getElementById('view-library');
+            if (v) v.classList.add('active');
+            renderLibraryView();
+          } else if (viewName === 'discover') {
             if (el.viewDiscover) el.viewDiscover.classList.add('active');
             if (el.navDiscover) el.navDiscover.classList.add('active');
             loadForYou();
@@ -11362,6 +11453,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (el.navDiscover) el.navDiscover.addEventListener('click', () => switchView('discover'));
+  { const n = document.getElementById('nav-library'); if (n) n.addEventListener('click', () => switchView('library')); }
   if (el.navFavorites) el.navFavorites.addEventListener('click', () => switchView('favorites'));
   if (el.navAlbums) el.navAlbums.addEventListener('click', () => switchView('albums'));
   const navArtistsBtn = document.getElementById('nav-artists');
@@ -11743,8 +11835,47 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (el.btnNext) el.btnNext.addEventListener('click', playNext);
   if (el.btnPrev) el.btnPrev.addEventListener('click', playPrev);
 
+  // Dig: shuffle like Spotify's: the songs after the current one (and after the ones you queued) are put in a
+  // random order you can see in the queue; turning it off puts them back in the list's order. Reshuffle draws again.
+  function upcomingStart() {
+    let at = state.queueIndex + 1;
+    while (at < state.queue.length && userQueued.has(state.queue[at])) at++;
+    return at;
+  }
+  function shuffleUpcoming() {
+    const q = state.queue, at = upcomingStart();
+    const rest = q.slice(at);
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    q.splice(at, rest.length, ...rest);
+  }
+  function unshuffleUpcoming() {
+    const order = state.unshuffled;
+    if (!order) return;
+    const pos = new Map(order.map((t, i) => [t, i]));
+    const q = state.queue, at = upcomingStart();
+    const here = pos.has(q[state.queueIndex]) ? pos.get(q[state.queueIndex]) : -1;
+    // the list's order, carrying on from the current song
+    const key = (t) => { const p = pos.has(t) ? pos.get(t) : 1e9; return p > here ? p : p + 1e6; };
+    const rest = q.slice(at).sort((a, b) => key(a) - key(b));
+    q.splice(at, rest.length, ...rest);
+  }
+  function reshuffleQueue() {
+    if (!state.isShuffle) setShuffle(true); else shuffleUpcoming();
+    state.nextTrackPrefetched = false;
+    updateQueueBadge();
+    scheduleQueueSave();
+    showToast(Tm('Queue reshuffled'), 'info');
+  }
+
   function setShuffle(on) {
+    const was = state.isShuffle;
     state.isShuffle = !!on;
+    if (state.queue.length && state.queueIndex >= 0 && was !== state.isShuffle) {
+      if (state.isShuffle) shuffleUpcoming(); else unshuffleUpcoming();
+      state.nextTrackPrefetched = false;
+      updateQueueBadge();
+      scheduleQueueSave();
+    }
     localStorage.setItem('muriel_shuffle', state.isShuffle ? '1' : '0');
     if (el.btnShuffle) el.btnShuffle.classList.toggle('active', state.isShuffle);
     if (el.btnTvkShuffle) {
@@ -12219,7 +12350,48 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  // Dig: equalizer presets (the 10 bands; Bass Boosted also overdrives the sound, like TikTok edits)
+  const EQ_PRESETS = [
+    { id: 'flat', name: 'Flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { id: 'bassboosted', name: 'Bass Boosted', bands: [12, 12, 9, 4, 0, -2, -1, 1, 2, 2], distortion: 28, volume: 1.15 },
+    { id: 'bass', name: 'Bass boost', bands: [7, 6, 4, 1, 0, 0, 0, 0, 0, 0] },
+    { id: 'hiphop', name: 'Hip-hop', bands: [5, 4, 2, 1, -1, -1, 1, 1, 2, 3] },
+    { id: 'rap', name: 'Cloud rap', bands: [6, 5, 2, 0, -2, -1, 0, 2, 3, 4] },
+    { id: 'electronic', name: 'Electronic', bands: [5, 4, 1, 0, -2, 1, 0, 1, 4, 5] },
+    { id: 'pop', name: 'Pop', bands: [-1, 1, 3, 4, 3, 1, 0, -1, -1, -1] },
+    { id: 'rock', name: 'Rock', bands: [4, 3, 2, 0, -1, 0, 2, 3, 4, 4] },
+    { id: 'vocal', name: 'Vocals', bands: [-2, -2, -1, 1, 3, 4, 4, 2, 0, -1] },
+    { id: 'acoustic', name: 'Acoustic', bands: [3, 3, 2, 1, 1, 1, 2, 3, 2, 1] },
+    { id: 'treble', name: 'Treble boost', bands: [0, 0, 0, 0, 0, 1, 3, 5, 6, 7] },
+    { id: 'loudness', name: 'Loudness', bands: [5, 4, 0, 0, -1, 0, -1, 0, 4, 3] },
+    { id: 'lofi', name: 'Lo-fi', bands: [2, 2, 1, 0, 0, -1, -3, -6, -9, -12] },
+    { id: 'night', name: 'Late night', bands: [-3, -2, -1, 0, 1, 1, 0, -2, -3, -4] },
+  ];
+  function renderEqPresets() {
+    const box = document.getElementById('eq-presets');
+    if (!box) return;
+    const cur = state.audioSettings.eqBands || [];
+    const same = (p) => p.bands.every((v, i) => (cur[i] || 0) === v) && (state.audioSettings.distortion || 0) === (p.distortion || 0);
+    box.innerHTML = EQ_PRESETS.map((p) => `<button type="button" class="preset-chip eq-preset${same(p) ? ' active' : ''}" data-eq="${p.id}" aria-pressed="${same(p)}">${escapeHtml(T(p.name))}</button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('.eq-preset');
+    if (!b) return;
+    const p = EQ_PRESETS.find((x) => x.id === b.dataset.eq);
+    if (!p) return;
+    initAudioContext();
+    state.audioSettings.eqBands = [...p.bands];
+    state.audioSettings.distortion = p.distortion || 0;
+    state.audioSettings.volume = p.volume || 1.0;
+    state.activePresetId = null;
+    applyAudioSettings();
+    init10BandEqUI();
+    syncSettingsSlidersToState();
+    renderPresets();
+  });
+
   function init10BandEqUI() {
+    renderEqPresets();
     if (!el.eqBands) return;
 
     el.eqBands.innerHTML = '';
@@ -17588,6 +17760,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   const offlineTrack = (t) => (t ? { id: t.id, title: t.title, artist: t.artist, album: t.album, url: t.url, platform: t.platform, thumbnail: t.thumbnail, duration: t.duration } : null);
   const offlineFailed = new Set(); // this session: tried and failed, not retried in a loop
   let offlineBusy = false;
+  let offlineNow = ''; // the song downloading right now
+  // the arrow on song rows, like Spotify's: downloaded, or downloading now
+  window.__digOffline = {
+    mark(row) {
+      const id = offlineIdOf(row.__track);
+      row.classList.toggle('is-downloaded', !!id && offlineDone.has(id));
+      row.classList.toggle('is-downloading', !!id && id === offlineNow);
+    },
+    has: (t) => offlineDone.has(offlineIdOf(t)),
+  };
+  const markOfflineRows = () => document.querySelectorAll('.track-row').forEach((r) => { if (r.__track) window.__digOffline.mark(r); });
   function offlineSongs(key) {
     const l = offlineLists[key];
     if (!l) return [];
@@ -17641,12 +17824,16 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!navigator.onLine) return;
           const id = offlineIdOf(t);
           if (!id || t.platform === 'local' || offlineDone.has(id) || offlineFailed.has(id)) continue;
+          offlineNow = id;
+          markOfflineRows();
           renderOfflineButtons(key);
           try {
             const q = new URLSearchParams({ url: t.url || '', id: t.id, platform: t.platform || 'youtube', title: t.title || '', artist: t.artist || '', duration: String(t.duration || 0), thumbnail: t.thumbnail || '' });
             const r = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/offline-save?${q}`)).json();
             if (r && r.success) offlineDone.add(id); else offlineFailed.add(id);
           } catch (e) { offlineFailed.add(id); }
+          offlineNow = '';
+          markOfflineRows();
           saveOffline();
         }
       }
@@ -18875,20 +19062,33 @@ document.addEventListener('DOMContentLoaded', async () => {
     const favs = (state.favorites || []).length;
     tile('sp-tile-liked', 'Liked songs', `${favs} song${favs === 1 ? '' : 's'}`, () => switchView('favorites'))
       .innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
-    const seen = new Set();
-    const recent = [];
-    for (const t of state.history || []) {
-      const k = t && (getTrackCanonicalId(t) || `${t.artist}::${t.title}`);
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
-      recent.push(t);
-      if (recent.length >= 5) break;
+    // Dig: like Spotify's: what you've been playing a lot lately (the last 30 days), albums and artists, not
+    // just the last songs
+    const E = window.MurielEncore;
+    let month = null;
+    try { month = E ? E.stats('month') : null; } catch (e) {}
+    const known = new Map();
+    const learn = (t) => { if (t && t.album && t.id) known.set(`${t.platform || 'youtube'}:${t.id}`, t.album); };
+    (state.favorites || []).forEach(learn); (state.history || []).forEach(learn);
+    (state.playlists || []).forEach((p) => ((p && p.tracks) || []).forEach(learn));
+    const albums = month ? Lib.albumAchievements(month.songs.map((x) => ({ album: (x.raw && x.raw.al) || known.get(x.key) || '', artist: (x.raw && x.raw.a) || x.artist, secs: x.secs, plays: x.plays, key: x.key, cover: (x.raw && x.raw.th) || '' }))) : [];
+    const artists = month ? month.artists.filter((a) => a.secs >= 600) : [];
+    const picks = [];
+    // alternate: the top album, the top artist, the next album…
+    for (let i = 0; picks.length < 6 && (i < albums.length || i < artists.length); i++) {
+      if (albums[i]) picks.push({ kind: 'album', a: albums[i] });
+      if (artists[i] && picks.length < 6) picks.push({ kind: 'artist', a: artists[i] });
     }
-    recent.forEach((t, i) => {
-      const art = tile('', t.title || 'Untitled', t.artist || '', () => { state.myWaveActive = false; playTrack(t, [...recent], i); });
-      art.innerHTML = `<img loading="lazy" decoding="async" alt="" src="${escapeHtml(listThumb(spThumb(t)) || spThumb(t))}">`;
+    picks.forEach(({ kind, a }) => {
+      if (kind === 'album') {
+        const art = tile('', a.title, a.artist, () => openTrackAlbum({ title: '', artist: a.artist, album: a.title }));
+        if (a.cover) art.innerHTML = `<img loading="lazy" decoding="async" alt="" src="${escapeHtml(listThumb(a.cover) || a.cover)}">`;
+      } else {
+        const art = tile('sp-tile-artist', a.name, T('Artist'), () => openArtistProfile(a.name));
+        if (a.thumb) art.innerHTML = `<img loading="lazy" decoding="async" alt="" src="${escapeHtml(listThumb(a.thumb) || a.thumb)}">`;
+      }
     });
-    (state.playlists || []).slice(0, Math.max(0, 5 - recent.length)).forEach((pl) => {
+    (state.playlists || []).slice(0, Math.max(0, 7 - picks.length)).forEach((pl) => {
       const n = (pl.tracks || []).length;
       const art = tile('', pl.name || 'Untitled', `${n} song${n === 1 ? '' : 's'}`, () => openPlaylistDetail(pl.id));
       renderPlaylistCover(art, pl, 64);
