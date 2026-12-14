@@ -5,7 +5,10 @@
 // words that make an upload a different version of the song, unless the imported title has them as well
 const MATCH_VERSION_WORDS = ['remix', 'sped up', 'speed up', 'slowed', 'nightcore', 'reverb', '8d', 'bass boosted', 'bass boost',
   'cover', 'flip', 'mashup', 'instrumental', 'karaoke', 'loop', 'bootleg', 'live', 'acoustic', 'tribute', 'piano version',
-  'reaction', 'tutorial', 'lesson', 'chords', 'drum cover', 'guitar cover', 'lyrics translation', '1 hour', '10 hours'];
+  'reaction', 'tutorial', 'lesson', 'chords', 'drum cover', 'guitar cover', 'lyrics translation', '1 hour', '10 hours',
+  // Dig: other cuts of the same song: censored, shortened, longer, unfinished
+  'clean version', 'censored', 'radio edit', 'extended', 'extended mix', 'demo', 'snippet', 'leak', 'vip', 'reprise',
+  'super slowed', 'daycore', 'chopped', 'screwed', 'pitched', 'edit audio'];
 // bracketed bits of a YouTube title that say nothing about the recording
 const NOISE_WORDS = 'official|video|music|audio|lyrics?|lyric video|visuali[sz]er|hd|hq|4k|mv|m\\/v|remaster(ed)?(\\s+\\d{4})?|\\d{4}\\s+remaster(ed)?|explicit|clean|color coded|full song';
 const NOISE = new RegExp(`\\b(${NOISE_WORDS})\\b`, 'g');
@@ -116,10 +119,16 @@ function scoreCandidate(sp, r) {
   const dDiff = want && got ? Math.abs(want - got) : null;
   let score = tSim * 1.0 + aSim * 1.2;
   if (dDiff !== null) {
-    if (dDiff <= 3) score += 0.4;
-    else if (dDiff <= 10) score += 0.2;
-    else if (dDiff > 30) score -= 0.5;
+    if (dDiff <= 2) score += 0.6;
+    else if (dDiff <= 5) score += 0.4;
+    else if (dDiff <= 10) score += 0.1;
+    else if (dDiff <= 20) score -= 0.3; // Dig: a music video with an intro, another cut
+    else score -= 0.8;
   }
+  // Dig: the plain audio upload ("Artist - Topic", YouTube Music songs) is the album version; a music video often
+  // has an intro, a skit or a different mix
+  if (/\s-\s*topic$/i.test(String(r.artist || r.uploader || '')) || r.ytmSong) score += 0.3;
+  if (/\b(official )?(music )?video\b|\bmv\b|\bvisuali[sz]er\b/.test(matchNorm(r.title)) && !/\bvideo\b/.test(matchNorm(sp.title))) score -= 0.25;
   const wantVersions = new Set(versionWords(sp.title));
   const extra = versionWords(r.title).filter((w) => !wantVersions.has(w) && !wantTitle.includes(w));
   if (extra.length) score -= 1.0;

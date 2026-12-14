@@ -10,7 +10,7 @@
   const TAGS = { ios: 'ios-latest', android: 'android-latest', windows: 'windows-latest', 'windows-setup': 'latest', linux: 'latest', mac: 'latest' };
   const VERSIONED = new Set(['windows-setup', 'linux', 'mac']);
   // the file the browser fallback opens; iOS (sideloaded) and the Mac go to the release page
-  const BROWSER_ASSET = { android: /^Muriel(Plus)?\.apk$/, windows: /^Muriel(Plus)?\.exe$/, 'windows-setup': /-win-x64\.exe$/, linux: /-linux-x86_64\.AppImage$/ };
+  const BROWSER_ASSET = { android: /^(dig|Muriel(Plus)?)\.apk$/, windows: /^Muriel(Plus)?\.exe$/, 'windows-setup': /-win-x64\.exe$/, linux: /-linux-x86_64\.AppImage$/ };
 
   const releaseApi = (repo, channel) => {
     const tag = TAGS[channel];
@@ -48,7 +48,7 @@
     nsis: () => /-win-x64\.exe$/,
     appimage: () => /-linux-x86_64\.AppImage$/,
     mac: (arch) => new RegExp(`-mac-${arch === 'arm64' ? 'arm64' : 'x64'}\\.zip$`),
-    android: () => /^Muriel(Plus)?\.apk$/,
+    android: () => /^(dig|Muriel(Plus)?)\.apk$/,
   };
   function installAsset(rel, kind, arch) {
     const pattern = INSTALL_ASSET[kind] && INSTALL_ASSET[kind](arch);

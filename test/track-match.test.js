@@ -48,3 +48,13 @@ test('queries carry the artist', () => {
 test('Cyrillic source meets a transliterated upload', () => {
   assert.ok(pickBestMatch({ title: 'Группа крови', artist: 'Кино' }, [r('Kino', 'Gruppa krovi')]));
 });
+
+test('Dig: the album version wins over the music video, a clean or radio edit is refused', () => {
+  const { pickBestMatch } = require('../track-match');
+  const sp = { title: 'Bound 2', artist: 'Kanye West', duration: 229 };
+  const video = { title: 'Kanye West - Bound 2 (Official Music Video)', artist: 'KanyeWestVEVO', duration: 268 };
+  const audio = { title: 'Bound 2', artist: 'Kanye West - Topic', duration: 229 };
+  assert.strictEqual(pickBestMatch(sp, [video, audio]), audio);
+  const clean = { title: 'Bound 2 (Radio Edit)', artist: 'Kanye West - Topic', duration: 225 };
+  assert.strictEqual(pickBestMatch(sp, [clean]), null);
+});

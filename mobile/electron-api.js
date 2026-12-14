@@ -84,6 +84,58 @@ module.exports = function electronAPI({ ready, port, fs, fileUrlFor }) {
       return out;
     },
 
+    // Dig: the archive of your files (app.js builds and reads the zip)
+    async readLibraryFile(file) {
+      await ready;
+      if (!/^local_[a-f0-9]{12}\.[a-z0-9]+$/.test(String(file))) throw new Error('bad file');
+      const r = await fetch(fileUrlFor(`/data/library/${file}`));
+      if (!r.ok) throw new Error(`can't read ${file}`);
+      return new Uint8Array(await r.arrayBuffer());
+    },
+    async writeLibraryFile(name, bytes) {
+      await ready;
+      const ext = extOf(name);
+      const id = 'local_' + crypto._sha1(name + bytes.length).slice(0, 12);
+      const file = `${id}.${ext}`;
+      const target = `/data/library/${file}`;
+      if (!fs.existsSync(target) || fs.statSync(target).size !== bytes.length) await fs._writeBlob(target, new Blob([bytes]));
+      await fs._flush();
+      return fs.existsSync(target) ? { id, file, ext } : null;
+    },
+    async pickArchive() {
+      const [file] = await pickFiles('.zip,application/zip,application/x-zip-compressed,application/octet-stream', false);
+      return file ? new Uint8Array(await file.arrayBuffer()) : null;
+    },
+    // a big file to the share sheet ("Save to Files", Drive, WhatsApp…): written in pieces, never one huge string
+    async saveBinaryFile({ defaultName, blob } = {}) {
+      const name = String(defaultName || 'dig.zip').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 120);
+      if (!Capacitor.isNativePlatform()) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        return { success: true };
+      }
+      const loc = { path: `exports/${name}`, directory: Directory.Cache };
+      const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+      try {
+        const STEP = 3 * 1024 * 1024; // a multiple of 3: each piece is whole base64
+        for (let at = 0; at < blob.size; at += STEP) {
+          const data = b64(new Uint8Array(await blob.slice(at, at + STEP).arrayBuffer()));
+          if (at === 0) await Filesystem.writeFile({ ...loc, data, recursive: true });
+          else await Filesystem.appendFile({ ...loc, data });
+        }
+        const { uri } = await Filesystem.getUri(loc);
+        await Share.share({ title: name, files: [uri], dialogTitle: name });
+        return { success: true };
+      } catch (e) {
+        if (e && /cancel/i.test(String(e.message || e))) return { canceled: true };
+        return { success: false, error: "Couldn't share the archive" };
+      } finally {
+        setTimeout(() => { Filesystem.deleteFile(loc).catch(() => {}); }, 10 * 60000);
+      }
+    },
+
     async getCacheSize() {
       await ready;
       let audio = 0;

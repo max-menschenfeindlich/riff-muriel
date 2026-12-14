@@ -9322,3 +9322,23 @@ body.cd3d-on #cover-container { display: none !important; }
 .library-dl { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--md-sys-color-primary); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3V7z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.3-2.3 1.4 1.4L12 17l-4.7-4.7 1.4-1.4 2.3 2.3V7z'/%3E%3C/svg%3E") center / contain no-repeat; }
 
 .sp-tile-artist .sp-tile-art { border-radius: 50%; overflow: hidden; }
+
+.album-aoty-btn { padding: 6px 12px !important; font-weight: 700; letter-spacing: .04em; }
+
+/* Dig: change a listen's date */
+.listen-date-overlay { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .55); }
+.listen-date-card { width: min(92vw, 380px); padding: 20px; border-radius: 20px; display: flex; flex-direction: column; gap: 12px; background: var(--md-sys-color-surface-container-high-solid, #1e2430); color: var(--md-sys-color-on-surface); }
+.listen-date-card h3 { margin: 0; }
+.listen-date-song { margin: 0; color: var(--md-sys-color-on-surface-variant); font-size: .9em; }
+.listen-date-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Dig: logo colour variants */
+.app-icon-variants { display: flex; flex-wrap: wrap; gap: 6px; }
+.app-icon-variant { display: inline-flex; align-items: center; gap: 6px; border: none; cursor: pointer; font: inherit; }
+.app-icon-variant img { width: 20px; height: 20px; border-radius: 5px; }
+
+/* Dig: For you / Dig tabs and genre mix covers */
+.made-tabs { display: flex; gap: 6px; margin: 0 0 10px; }
+.made-tabs .preset-chip { border: none; cursor: pointer; font: inherit; }
+.genre-cover { display: flex; align-items: flex-end; padding: 10px; }
+.genre-cover-name { color: #fff; font-weight: 800; font-size: 1.15em; line-height: 1.1; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }

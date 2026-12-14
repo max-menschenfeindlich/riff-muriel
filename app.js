@@ -8652,12 +8652,187 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, true);
   }
 
+  // Dig: an archive of your files (My files): the songs with the titles, artists and albums you gave them (Edit
+  // info), in one zip to keep or to pass to friends, who import it in their Dig. Covers that are links are kept;
+  // covers inside the song files come back by themselves.
+  async function exportFilesArchive() {
+    const api = window.electronAPI || {};
+    let items = [];
+    try { items = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/library`)).json(); } catch (e) {}
+    if (!Array.isArray(items) || !items.length) { showToast(Tm('No files to put in an archive'), 'info'); return; }
+    // what you changed with Edit info lives on the song in your lists
+    const edited = new Map();
+    for (const t of [...(state.history || []).slice().reverse(), ...(state.playlists || []).flatMap((p) => (p && p.tracks) || []), ...(state.favorites || [])]) if (t && t.platform === 'local' && t.id) edited.set(t.id, t);
+    const entries = [], songs = [];
+    let done = 0;
+    for (const it of items) {
+      showToast(Tm('Archive: {0}/{1}', ++done, items.length), 'info');
+      try {
+        const bytes = api.readLibraryFile ? await api.readLibraryFile(it.file)
+          : new Uint8Array(await (await fetch(`http://127.0.0.1:${state.serverPort}/api/local-track?id=${encodeURIComponent(it.id)}`)).arrayBuffer());
+        if (!bytes || !bytes.length) continue;
+        const e = edited.get(it.id) || {};
+        const ext = (String(it.file || '').match(/\.([a-z0-9]+)$/i) || [, 'mp3'])[1];
+        const title = e.title || it.title || '', artist = e.artist || it.artist || '';
+        const name = `songs/${`${artist} - ${title}`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 120)}.${ext}`;
+        entries.push({ name, data: bytes });
+        songs.push({ file: name, title, artist, album: e.album || it.album || '', duration: Number(e.duration || it.duration) || 0, cover: /^https?:/.test(e.thumbnail || '') ? e.thumbnail : '' });
+      } catch (err) {}
+    }
+    if (!songs.length) { showToast(Tm("Couldn't read your files"), 'error'); return; }
+    entries.unshift({ name: 'dig-archive.json', data: new TextEncoder().encode(JSON.stringify({ app: 'dig', version: 1, created: new Date().toISOString(), songs }, null, 2)) });
+    const blob = window.ZipStore.makeZip(entries);
+    const fileName = `dig-archive-${new Date().toISOString().slice(0, 10)}.zip`;
+    if (api.saveBinaryFile) {
+      const r = await api.saveBinaryFile({ defaultName: fileName, blob });
+      if (r && r.success) showToast(Tm('Archive ready: {0} songs', songs.length), 'success');
+      else if (r && !r.canceled) showToast(Tm(r.error || "Couldn't save the archive"), 'error');
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = fileName;
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      showToast(Tm('Archive ready: {0} songs', songs.length), 'success');
+    }
+  }
+  async function importFilesArchive() {
+    const api = window.electronAPI || {};
+    let bytes = null;
+    if (api.pickArchive) bytes = await api.pickArchive();
+    else {
+      bytes = await new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file'; input.accept = '.zip,application/zip';
+        input.addEventListener('change', async () => { const f = input.files && input.files[0]; resolve(f ? new Uint8Array(await f.arrayBuffer()) : null); });
+        input.click();
+      });
+    }
+    if (!bytes) return;
+    let files, manifest;
+    try {
+      files = window.ZipStore.readZip(bytes);
+      const m = files.find((f) => f.name === 'dig-archive.json');
+      manifest = m ? JSON.parse(new TextDecoder().decode(m.data)) : null;
+    } catch (e) { showToast(Tm('Not a Dig archive: {0}', e.message), 'error'); return; }
+    if (!manifest || !Array.isArray(manifest.songs)) { showToast(Tm('Not a Dig archive'), 'error'); return; }
+    const byName = new Map(files.map((f) => [f.name, f.data]));
+    const added = [];
+    let n = 0;
+    for (const song of manifest.songs) {
+      const data = byName.get(song.file);
+      if (!data) continue;
+      showToast(Tm('Importing: {0}/{1}', ++n, manifest.songs.length), 'info');
+      const base = String(song.file).split('/').pop();
+      try {
+        let item = null;
+        if (api.writeLibraryFile) item = await api.writeLibraryFile(base, data);
+        else {
+          const r = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/library-upload?name=${encodeURIComponent(base)}`, { method: 'POST', body: data })).json();
+          item = r && r.success ? r : null;
+        }
+        if (item) added.push({ ...item, name: base.replace(/\.[^.]+$/, ''), title: song.title, artist: song.artist, album: song.album, duration: song.duration });
+      } catch (e) {}
+    }
+    if (!added.length) { showToast(Tm("Couldn't import this archive"), 'error'); return; }
+    await fetch(`http://127.0.0.1:${state.serverPort}/api/library-add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: added }) }).catch(() => {});
+    showToast(Tm('{0} songs added to My files', added.length), 'success');
+    if (state.currentView === 'local' && typeof renderLocalView === 'function') renderLocalView();
+  }
+  {
+    const ex = document.getElementById('btn-export-archive');
+    if (ex) ex.addEventListener('click', () => exportFilesArchive().catch(() => showToast(Tm("Couldn't make the archive"), 'error')));
+    const im = document.getElementById('btn-import-archive');
+    if (im) im.addEventListener('click', () => importFilesArchive().catch(() => showToast(Tm("Couldn't import this archive"), 'error')));
+  }
+
+  // Dig: when you listened to a song, changed by hand (History): the history entry and the listening stats
+  function openListenDateDialog(track) {
+    const from = new Date(track.playedAt);
+    const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-overlay listen-date-overlay';
+    wrap.innerHTML = `<div class="modal-card listen-date-card" role="dialog" aria-modal="true" aria-labelledby="listen-date-title">
+        <h3 id="listen-date-title">${escapeHtml(T('Change listening date'))}</h3>
+        <p class="listen-date-song">${escapeHtml(`${track.title || ''} – ${track.artist || ''}`)}</p>
+        <input type="datetime-local" class="pill-text-input" value="${local(from)}" max="${local(new Date())}" aria-label="${escapeHtml(T('Date and time'))}">
+        <div class="listen-date-actions"><button type="button" class="btn-outline-pill" data-act="cancel">${escapeHtml(T('Cancel'))}</button><button type="button" class="btn-pill-primary" data-act="save">${escapeHtml(T('Save'))}</button></div>
+      </div>`;
+    document.body.appendChild(wrap);
+    const input = wrap.querySelector('input');
+    const close = () => wrap.remove();
+    wrap.addEventListener('click', (e) => {
+      if (e.target === wrap || e.target.closest('[data-act="cancel"]')) { close(); return; }
+      if (!e.target.closest('[data-act="save"]')) return;
+      const to = new Date(input.value);
+      if (isNaN(to) || to > new Date()) { showToast(Tm('Pick a date in the past'), 'error'); return; }
+      const E = window.MurielEncore;
+      if (E && E.moveListen) E.moveListen(track, from, to);
+      for (const h of state.history || []) if (h === track || (h.playedAt === track.playedAt && isSameTrack(h, track))) h.playedAt = to.getTime();
+      state.history.sort((a, b) => (b.playedAt || 0) - (a.playedAt || 0));
+      try { localStorage.setItem('devsize_history', JSON.stringify(state.history)); } catch (err) {}
+      sendStateToServer();
+      if (state.currentView === 'history' && typeof renderHistoryView === 'function') renderHistoryView();
+      close();
+      showToast(Tm('Listening date changed'), 'success');
+    });
+    input.focus();
+  }
+
+  // Dig: Share (the phone's share sheet, the clipboard on a computer) for songs, albums and artists
+  async function shareThing(title, link) {
+    const text = link ? `${title} ${link}` : title;
+    const api = window.electronAPI;
+    if (api && api.shareText) {
+      const r = await api.shareText(title, text);
+      if (r === 'copied') showToast(Tm('Link copied'), 'success');
+      else if (r === 'failed') showToast(Tm("Couldn't share"), 'error');
+      return;
+    }
+    try { await navigator.clipboard.writeText(text); showToast(Tm('Link copied'), 'success'); } catch (e) { showToast(Tm("Couldn't share"), 'error'); }
+  }
+  const ytmSearchLink = (q) => `https://music.youtube.com/search?q=${encodeURIComponent(q)}`;
+  function shareTrack(t) {
+    if (!t) return;
+    const name = `${t.title || ''}${t.artist ? ` – ${t.artist}` : ''}`;
+    const link = /^https?:/.test(t.url || '') ? t.url : (t.platform === 'local' ? '' : ytmSearchLink(name));
+    shareThing(`🎧 ${name}`, link);
+  }
+  function albumLink(al) {
+    if (!al) return '';
+    if (al.source === 'ytm' && /^MPRE/.test(al.id || '')) return `https://music.youtube.com/browse/${al.id}`;
+    if (/^https?:/.test(al.url || '')) return al.url;
+    return ytmSearchLink(`${al.title || ''} ${al.artist || ''}`);
+  }
+  // Album of the Year: its search for this album, in the phone's browser (where you stay signed in to AOTY)
+  function openOutside(url) {
+    const api = window.electronAPI;
+    if (api && typeof api.openExternal === 'function') { api.openExternal(url); return; }
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  const aotyLink = (al) => `https://www.albumoftheyear.org/search/?q=${encodeURIComponent(`${al.title || ''} ${al.artist || ''}`.trim())}`;
+  {
+    const b = document.getElementById('btn-share-album');
+    if (b) b.addEventListener('click', () => { const al = albumDownload && albumDownload.album; if (al) shareThing(`💿 ${al.title || ''}${al.artist ? ` – ${al.artist}` : ''}`, albumLink(al)); });
+    const aoty = document.getElementById('btn-aoty-album');
+    if (aoty) aoty.addEventListener('click', () => { const al = albumDownload && albumDownload.album; if (al) openOutside(aotyLink(al)); });
+    const ar = document.getElementById('btn-share-artist');
+    if (ar) ar.addEventListener('click', () => {
+      const a = state.currentArtistData;
+      if (!a || !a.name) return;
+      const link = state.currentArtistSc ? `https://soundcloud.com/${state.currentArtistSc}` : /^UC[\w-]{22}$/.test(a.id || '') ? `https://music.youtube.com/channel/${a.id}` : ytmSearchLink(a.name);
+      shareThing(`🎤 ${a.name}`, link);
+    });
+  }
+
   function openTrackContextMenu(x, y, track, context, row) {
     closeTrackContextMenu();
     const isFav = state.favorites.some(f => isSameSong(f, track));
     const items = [
       { label: 'Play', run: () => (row ? row.click() : playTrack(track)) }, // no row: the playing song's own ⋯
       { label: 'Add to queue', run: () => addToQueue(track) },
+      { label: 'Share', run: () => shareTrack(track) },
       ...(songRadioEnabled() ? [{ label: 'Start radio', run: () => startSongRadio([track]) }] : []),
       { label: 'Add to playlist…', run: () => openAddToPlaylistModal(track) },
       { label: isFav ? 'Remove from favorites' : 'Add to favorites', run: () => {
@@ -8679,6 +8854,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     items.push({ label: 'Save cover art', run: () => saveTrackCoverArt(track) });
     const remLocal = row && row.querySelector('.btn-row-remove-local');
     if (remLocal) items.push({ label: 'Remove from library', run: () => remLocal.click() });
+    if (context === 'history' && track.playedAt) items.push({ label: 'Change listening date…', run: () => openListenDateDialog(track) });
     if (context === 'playlist') {
       items.push({ label: 'Remove from playlist', danger: true, run: () => removeTrackFromCurrentPlaylist(track) });
     }
@@ -9186,6 +9362,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // `id` (the artist's channel) or `video` (a video of theirs) tells artists with the same name apart;
   // a name alone opens the best-known namesake, and the page offers the others
   async function openArtistProfile(artistName, { id = '', video = '', sc = '' } = {}) {
+    state.currentArtistSc = sc;
     if (!artistName || !artistName.trim()) return;
     const cleanName = artistName.replace(/ - Topic|VEVO|Official|Records/gi, '').trim();
     // a slow reply for an artist opened earlier must not replace the one opened since
@@ -19159,12 +19336,127 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  // ---- Dig: two tabs in Made for you. "For you": My Wave, the Daily Mixes and genre mixes. "Dig": songs of
+  // artists you've never played (from your taste, then by genre, underground first), to find things you don't know.
+  const GENRES = ['Cloud rap', 'Rap FR', 'Drill', 'Plugg', 'Rage', 'Phonk', 'Trap', 'Jersey club', 'Hyperpop', 'R&B', 'Afro', 'Lo-fi', 'House', 'Techno', 'Indie', 'Rock', 'Pop', 'Jazz', 'Soul'];
+  const GENRE_COLORS = ['#6d28d9', '#0f766e', '#b91c1c', '#c2410c', '#1d4ed8', '#7c3aed', '#be185d', '#047857', '#a16207', '#4338ca'];
+  const GENRE_MIX_KEY = 'muriel_genre_mixes', DIG_MIXES_KEY = 'muriel_dig_mixes';
+  let madeTab = (() => { try { return localStorage.getItem('muriel_made_tab') || 'foryou'; } catch (e) { return 'foryou'; } })();
+  function knownArtists() {
+    const keys = new Set();
+    const add = (t) => { const a = t && String(t.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)[0]; if (a) keys.add(Lib.artistGroupKey(a)); };
+    (state.history || []).forEach(add); (state.favorites || []).forEach(add);
+    (state.playlists || []).forEach((p) => ((p && p.tracks) || []).forEach(add));
+    return keys;
+  }
+  const unknownOnly = (tracks, known) => {
+    const per = new Map();
+    return tracks.filter((t) => {
+      const k = Lib.artistGroupKey(String(t.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)[0]);
+      if (!k || known.has(k)) return false;
+      per.set(k, (per.get(k) || 0) + 1);
+      return per.get(k) <= 2; // a few artists, not one artist's whole page
+    });
+  };
+  const shuffled = (a) => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
+  async function searchSongs(q, limit = 30) {
+    try {
+      const d = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/search?q=${encodeURIComponent(q)}&platform=ytmusic&limit=${limit}`)).json();
+      return d && d.success && Array.isArray(d.tracks) ? d.tracks : [];
+    } catch (e) { return []; }
+  }
+  // a genre mix, made once a day: the genre's songs (For you) or its underground side by artists you don't know (Dig)
+  async function genreMix(genre, dig) {
+    const all = safeJson(GENRE_MIX_KEY, {}) || {};
+    const key = `${dig ? 'dig' : 'fy'}:${genre}`;
+    if (all[key] && all[key].day === Lib.localDay() && all[key].tracks.length) return all[key].tracks;
+    const queries = dig ? [`underground ${genre}`, `${genre} underground`, `new ${genre} artists`, `${genre} deep cuts`] : [`${genre}`, `${genre} hits`, `best ${genre} songs`];
+    const seen = new Set();
+    let tracks = [];
+    for (const q of queries) for (const t of await searchSongs(q)) { const k = getTrackCanonicalId(t); if (k && !seen.has(k) && !isBlocked(t)) { seen.add(k); tracks.push(t); } }
+    tracks = shuffled(dig ? unknownOnly(tracks, knownArtists()) : tracks).slice(0, 40);
+    all[key] = { day: Lib.localDay(), tracks };
+    try { localStorage.setItem(GENRE_MIX_KEY, JSON.stringify(all)); } catch (e) {}
+    return tracks;
+  }
+  async function openGenreMix(genre, dig) {
+    showToast(Tm('Making the mix…'), 'info');
+    const tracks = await genreMix(genre, dig);
+    if (tracks.length < 5) { showToast(Tm('Not enough songs found for this mix'), 'error'); return; }
+    const covers = mixCovers({ tracks });
+    openAlbum({ id: `genre-${dig ? 'dig-' : ''}${genre}`, title: dig ? `Dig · ${genre}` : `${genre} Mix`, type: 'Daily Mix', artist: dig ? T('Artists you don\'t know yet') : genre, trackCount: tracks.length, tracks: [...tracks], gridCovers: covers.length >= 4 ? covers : null, cover: covers[0] || '' });
+  }
+  // the Dig mixes from your taste: the Daily Mixes' seeds, keeping only artists you've never played
+  let digBusy = false;
+  async function generateDigMixes() {
+    if (digBusy) return;
+    const cached = safeJson(DIG_MIXES_KEY, null);
+    if (cached && cached.day === Lib.localDay()) return;
+    digBusy = true;
+    const mixes = [];
+    try {
+      const profile = await computeTasteProfile(40);
+      const plans = Lib.planMixes(profile.seeds, { day: Lib.localDay(), normalize: normalizeArtistName }).slice(0, 3);
+      const known = knownArtists();
+      for (const plan of plans) {
+        const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/vibe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ history: (state.history || []).slice(0, 30), favorites: (state.favorites || []).slice(0, 25), platform: 'youtube', limit: 50, clientProfile: profile, seeds: plan.seeds, avoid: getWaveAvoid() }) });
+        const data = await res.json().catch(() => null);
+        const tracks = unknownOnly(data && data.success && Array.isArray(data.tracks) ? data.tracks.filter((t) => !isBlocked(t)) : [], known);
+        if (tracks.length >= 8) mixes.push({ id: `dig-${plan.id}`, title: `Dig Mix ${mixes.length + 1}`, artists: [...new Set(tracks.map((t) => t.artist))].slice(0, 3), tracks });
+      }
+    } catch (e) {
+    } finally {
+      digBusy = false;
+      try { localStorage.setItem(DIG_MIXES_KEY, JSON.stringify({ day: Lib.localDay(), mixes })); } catch (e) {}
+      renderMadeForYou();
+    }
+  }
+  function genreCard(genre, i, dig) {
+    const card = spCard({ cover: '', title: dig ? `Dig · ${genre}` : `${genre} Mix`, sub: dig ? T('Underground, new to you') : T('Genre mix'), onClick: () => openGenreMix(genre, dig) });
+    const c = card.querySelector('.sp-card-cover');
+    if (c) { c.classList.add('genre-cover'); c.style.background = `linear-gradient(135deg, ${GENRE_COLORS[i % GENRE_COLORS.length]}, #111)`; c.innerHTML = `<span class="genre-cover-name">${escapeHtml(genre)}</span>`; }
+    return card;
+  }
+  function madeTabs(sec, row) {
+    let tabs = sec.querySelector('.made-tabs');
+    if (!tabs) {
+      tabs = document.createElement('div');
+      tabs.className = 'made-tabs';
+      tabs.setAttribute('role', 'tablist');
+      tabs.innerHTML = `<button type="button" role="tab" class="preset-chip" data-tab="foryou">${escapeHtml(T('For you'))}</button><button type="button" role="tab" class="preset-chip" data-tab="dig">Dig</button>`;
+      tabs.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-tab]');
+        if (!b) return;
+        madeTab = b.dataset.tab;
+        try { localStorage.setItem('muriel_made_tab', madeTab); } catch (err) {}
+        renderMadeForYou();
+      });
+      row.parentNode.insertBefore(tabs, row);
+    }
+    tabs.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === madeTab; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
+  }
+
   let mixesTimer = 0;
   function renderMadeForYou() {
     const sec = document.getElementById('sp-made-sec');
     const row = document.getElementById('sp-made');
     if (!sec || !row) return;
     if (!getAdv('my_wave', true)) { sec.hidden = true; return; }
+    madeTabs(sec, row);
+    if (madeTab === 'dig') {
+      sec.hidden = false;
+      row.innerHTML = '';
+      const dig = safeJson(DIG_MIXES_KEY, null);
+      const mixes = dig && dig.day === Lib.localDay() ? dig.mixes || [] : [];
+      if (!dig || dig.day !== Lib.localDay()) { generateDigMixes(); row.appendChild(spSpinnerCard('Dig Mix')); }
+      mixes.forEach((mix) => {
+        const covers = mixCovers(mix);
+        row.appendChild(spCard({ cover: covers[0] || '', gridCovers: covers.length >= 4 ? covers : null, title: mix.title, sub: (mix.artists || []).join(', '), onClick: () => openAlbum({ id: mix.id, title: mix.title, type: 'Daily Mix', artist: T('Artists you don\'t know yet'), trackCount: mix.tracks.length, tracks: [...mix.tracks], gridCovers: covers.length >= 4 ? covers : null, cover: covers[0] || '' }) }));
+      });
+      GENRES.forEach((g, i) => row.appendChild(genreCard(g, i, true)));
+      finishRow(row);
+      return;
+    }
     const cached = readDailyMixes();
     const mixes = cached ? cached.mixes : [];
     if (!cached && !mixesBusy && !mixesTimer) {
@@ -19173,7 +19465,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       mixesTimer = setTimeout(() => { mixesTimer = 0; if (!document.hidden && state.isWindowVisible !== false) generateDailyMixes(false); }, 3000);
     }
     const wave = Array.isArray(myWaveCurrentTracks) ? myWaveCurrentTracks : [];
-    if (!wave.length && !mixes.length && !mixesBusy) { sec.hidden = true; return; }
     sec.hidden = false;
     row.innerHTML = '';
     const playWave = () => { const b = document.getElementById('btn-play-my-wave'); if (b) b.click(); };
@@ -19203,6 +19494,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (mixesBusy) {
       for (let n = mixes.length + 1; n <= Math.max(mixes.length + 1, plannedMixes); n++) row.appendChild(spSpinnerCard(`Daily Mix ${n}`));
     }
+    GENRES.forEach((g, i) => row.appendChild(genreCard(g, i, false)));
     finishRow(row);
   }
   const btnRegenMixes = document.getElementById('btn-regen-mixes');
@@ -19210,8 +19502,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnRegenMixes.addEventListener('click', (e) => {
       e.stopPropagation();
       if (mixesBusy) return;
-      try { localStorage.removeItem(DAILY_MIXES_KEY); } catch (err) {}
-      generateDailyMixes(true);
+      try { localStorage.removeItem(DAILY_MIXES_KEY); localStorage.removeItem(DIG_MIXES_KEY); localStorage.removeItem(GENRE_MIX_KEY); } catch (err) {}
+      if (madeTab === 'dig') generateDigMixes(); else generateDailyMixes(true);
     });
   }
 
@@ -21531,6 +21823,40 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
     applyHomeAppIcon(localStorage.getItem('muriel_app_icon') || 'classic');
+    // Dig: colour variants of whichever logo is picked (black & white, inverted, neon…)
+    const VARIANTS = [
+      { id: 'none', label: 'Original', f: '' },
+      { id: 'bw', label: 'Black & white', f: 'grayscale(1) contrast(1.15)' },
+      { id: 'noir', label: 'Noir', f: 'grayscale(1) brightness(.55) contrast(1.6)' },
+      { id: 'white', label: 'All white', f: 'grayscale(1) brightness(2.2) contrast(.9)' },
+      { id: 'invert', label: 'Inverted', f: 'invert(1) hue-rotate(180deg)' },
+      { id: 'sepia', label: 'Sepia', f: 'sepia(1) saturate(1.3)' },
+      { id: 'gold', label: 'Gold', f: 'sepia(1) saturate(3) hue-rotate(-12deg) brightness(1.1)' },
+      { id: 'red', label: 'Red', f: 'hue-rotate(140deg) saturate(1.6)' },
+      { id: 'pink', label: 'Pink', f: 'hue-rotate(100deg) saturate(1.5)' },
+      { id: 'green', label: 'Green', f: 'hue-rotate(-70deg) saturate(1.4)' },
+      { id: 'blue', label: 'Blue', f: 'hue-rotate(40deg) saturate(1.4)' },
+      { id: 'neon', label: 'Neon', f: 'saturate(3) contrast(1.3) brightness(1.15)' },
+      { id: 'pastel', label: 'Pastel', f: 'saturate(.45) brightness(1.25)' },
+      { id: 'vapor', label: 'Vaporwave', f: 'hue-rotate(260deg) saturate(2) contrast(1.1)' },
+    ];
+    const applyVariant = (id) => {
+      const v = VARIANTS.find((x) => x.id === id) || VARIANTS[0];
+      const img = document.getElementById('nav-home-app-icon');
+      if (img) img.style.filter = v.f;
+      document.querySelectorAll('#app-icon-variants .app-icon-variant').forEach((b) => { const on = b.dataset.v === v.id; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+    };
+    const vbox = document.getElementById('app-icon-variants');
+    if (vbox) {
+      vbox.innerHTML = VARIANTS.map((v) => `<button type="button" class="preset-chip app-icon-variant" data-v="${v.id}"><img src="assets/icon.svg" alt="" style="filter:${v.f}" draggable="false"><span>${escapeHtml(T(v.label))}</span></button>`).join('');
+      vbox.addEventListener('click', (e) => {
+        const b = e.target.closest('.app-icon-variant');
+        if (!b) return;
+        try { localStorage.setItem('muriel_app_icon_variant', b.dataset.v); } catch (err) {}
+        applyVariant(b.dataset.v);
+      });
+    }
+    applyVariant((() => { try { return localStorage.getItem('muriel_app_icon_variant') || 'none'; } catch (e) { return 'none'; } })());
   })();
 
   // ---- playbar visualizer: compact (right of the bar) or wide behind the bar; bars or one liquid wave ----

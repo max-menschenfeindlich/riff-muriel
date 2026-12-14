@@ -3838,6 +3838,7 @@ const TOKEN_PROTECTED_ROUTES = new Set([
   '/api/spotify-library',
   '/api/spotify-logout',
   '/api/prefetch',
+  '/api/library-upload',
   '/api/offline-save',
   '/api/check-cache',
   '/api/stream-info',
@@ -6913,6 +6914,29 @@ const server = http.createServer(guardHandler(async (req, res) => {
     return handleDownloadedTrack(req, res, name);
   }
 
+  // Dig: a song of an imported archive, written into the music folder (on the computer; the phone writes it itself)
+  if (parsedUrl.pathname === '/api/library-upload' && req.method === 'POST') {
+    const send = (st, body) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const name = String(parsedUrl.query.name || '');
+    const ext = (name.match(/\.([a-z0-9]{1,5})$/i) || [])[1];
+    if (!ext || !/^(mp3|m4a|flac|wav|aac|ogg|opus|webm|mp4)$/i.test(ext)) return send(400, { success: false, error: 'not an audio file' });
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > 1024 * 1024 * 1024) { req.destroy(); return; } chunks.push(c); });
+    req.on('end', () => {
+      try {
+        const buf = Buffer.concat(chunks);
+        const id = 'local_' + require('crypto').createHash('sha1').update(name + buf.length).digest('hex').slice(0, 12);
+        const file = `${id}.${ext.toLowerCase()}`;
+        fs.mkdirSync(LIBRARY_DIR, { recursive: true });
+        const target = path.join(LIBRARY_DIR, file);
+        if (!fs.existsSync(target) || fs.statSync(target).size !== buf.length) fs.writeFileSync(target, buf);
+        send(200, { success: true, id, file, ext: ext.toLowerCase() });
+      } catch (e) { send(500, { success: false, error: e.message }); }
+    });
+    return;
+  }
+
   if (parsedUrl.pathname === '/api/library-add' && req.method === 'POST') {
     let body = '';
     req.on('data', chunk => { if (res.writableEnded) return; body += chunk; if (body.length > MAX_BODY_BYTES) { body = ''; req.removeAllListeners('data'); req.removeAllListeners('end'); res.writeHead(413, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ success: false, error: 'payload too large' })); req.resume(); } });
@@ -6940,13 +6964,16 @@ const server = http.createServer(guardHandler(async (req, res) => {
             title = cleanName.slice(dashIdx + 3).trim() || cleanName;
           }
 
+          // Dig: an archive brings the titles you gave its songs (Edit info), and their album
+          const str = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : '');
           libraryIndex[item.id] = {
             id: item.id,
             file: item.file,
             ext: item.ext || path.extname(item.file).slice(1).toLowerCase(),
-            title: title,
-            artist: artist,
-            duration: 0,
+            title: str(item.title) || title,
+            artist: str(item.artist) || artist,
+            ...(str(item.album) ? { album: str(item.album) } : {}),
+            duration: Number(item.duration) > 0 ? Number(item.duration) : 0,
             addedAt: Date.now()
           };
           addedCount++;
@@ -6992,6 +7019,8 @@ const server = http.createServer(guardHandler(async (req, res) => {
         platform: 'local',
         title: item.title,
         artist: item.artist,
+        ...(item.album ? { album: item.album } : {}),
+        file: item.file,
         duration: Number(item.duration) || 0,
         thumbnail: fs.existsSync(localCoverPath(item.id)) ? withToken(`${serverOrigin()}/api/local-cover?id=${encodeURIComponent(item.id)}`) : ''
       }));

@@ -440,7 +440,27 @@
 
   // sync.js: this device's own listening (sent to linked devices), and a redraw when theirs arrives
   const own = () => { commit(); return db; };
-  window.MurielEncore = { open, stats, close, compact, own, refresh: () => renderHome() };
+  // Dig: a listen moved to another date (History > Change date): one play, and its share of that day's
+  // minutes, go from the old day to the new one
+  function moveListen(track, from, to) {
+    const key = keyOf(track);
+    if (!key || !(from instanceof Date) || !(to instanceof Date) || isNaN(from) || isNaN(to)) return false;
+    const old = db.days[dayKey(from)];
+    const e = old && old.k[key];
+    let secs = Math.round(Number(track.duration) || 0);
+    if (e && e[0] > 0) {
+      secs = Math.round(e[1] / e[0]);
+      e[0] -= 1; e[1] = Math.max(0, e[1] - secs);
+      if (old.h[from.getHours()] > 0) old.h[from.getHours()] -= 1;
+      if (!e[0] && !e[1]) delete old.k[key];
+    }
+    remember(track);
+    add(key, 1, secs, to);
+    save();
+    return true;
+  }
+
+  window.MurielEncore = { open, stats, close, compact, own, moveListen, refresh: () => renderHome() };
   // another language, or its words just came in: the story too, on the slide it is on
   window.addEventListener('muriel:i18n', () => {
     renderHome();
