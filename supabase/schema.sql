@@ -73,3 +73,8 @@ do $$ begin
   begin alter publication supabase_realtime add table public.shared_playlists; exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.profiles; exception when duplicate_object then null; end;
 end $$;
+
+-- the signed-in role may use these tables (newer Supabase projects don't grant it by themselves); what each
+-- person may see or change is still decided by the policies above
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.profiles, public.user_data, public.follows, public.shared_playlists to authenticated;

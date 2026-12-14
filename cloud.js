@@ -65,7 +65,8 @@
   // ---------- account ----------
   const friendlyError = (e) => {
     const m = String((e && e.message) || e);
-    if (/already registered|already exists|duplicate/i.test(m)) return T('This username is taken');
+    if (/already registered|already exists|duplicate/i.test(m)) return T('This username is taken (if it is yours, press Sign in)');
+    if (/permission denied/i.test(m)) return T('The server refuses: run supabase/schema.sql again in Supabase (SQL Editor), then press Sign in');
     if (/invalid login|invalid credentials/i.test(m)) return T('Wrong username or password');
     if (/email not confirmed|confirm/i.test(m)) return T('The server asks for an email confirmation: turn off "Confirm email" in Supabase (see the setup steps)');
     if (/password/i.test(m) && /6|short|weak/i.test(m)) return T('The password needs at least 6 characters');
@@ -86,7 +87,12 @@
   async function signIn(username, password) {
     const d = await http('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, body: { email: C.emailFor(username), password } });
     setSession(d);
-    const rows = await http(`/rest/v1/profiles?id=eq.${uid()}&select=*`);
+    let rows = await http(`/rest/v1/profiles?id=eq.${uid()}&select=*`);
+    // an account whose profile couldn't be written when it was created (the server refused it then): made now
+    if (!rows || !rows[0]) {
+      const u = C.cleanUsername(username);
+      rows = await http('/rest/v1/profiles', { method: 'POST', prefer: 'return=representation', body: { id: uid(), username: u, display_name: u } });
+    }
     me = rows && rows[0]; write(K.me, me);
     afterSignIn();
   }
