@@ -6803,6 +6803,46 @@ const server = http.createServer(guardHandler(async (req, res) => {
     return res.end(JSON.stringify({ success: true }));
   }
 
+  // Dig: Transcendig: the song a TikTok uses (its "music" in the page's data), for the share sheet
+  if (parsedUrl.pathname === '/api/tiktok-sound') {
+    const send = (body) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const url = String(parsedUrl.query.url || '');
+    if (!/^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//i.test(url)) return send({ success: false, error: 'not a TikTok link' });
+    try {
+      const r = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36', 'Accept-Language': 'en' }, redirect: 'follow' }, 10000);
+      const html = r && r.ok ? await r.text() : '';
+      const unq = (x) => { try { return JSON.parse(`"${x}"`); } catch (e) { return x; } };
+      const at = html.indexOf('"music":{');
+      if (at < 0) return send({ success: false, error: 'no sound found' });
+      const chunk = html.slice(at, at + 4000);
+      const get = (k) => { const m = chunk.match(new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)*)"`)); return m ? unq(m[1]) : ''; };
+      const title = get('title'), author = get('authorName');
+      if (!title) return send({ success: false, error: 'no sound found' });
+      return send({ success: true, title, author, original: /original sound|son original|sonido original|оригинальный звук|som original/i.test(title) });
+    } catch (e) {
+      return send({ success: false, error: e.message });
+    }
+  }
+
+  // Dig: a search that's a line of lyrics: the songs those words come from (Genius' search looks in lyrics too)
+  if (parsedUrl.pathname === '/api/lyrics-find') {
+    const send = (body) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const q = String(parsedUrl.query.q || '').trim().slice(0, 200);
+    if (q.split(/\s+/).length < 3) return send({ success: true, songs: [] });
+    try {
+      const r = await fetchWithTimeout(`https://genius.com/api/search/multi?per_page=5&q=${encodeURIComponent(q)}`, { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' } }, 8000);
+      const j = r && r.ok ? await r.json() : null;
+      const sections = (j && j.response && j.response.sections) || [];
+      const pick = (type) => ((sections.find((x) => x.type === type) || {}).hits || []).map((h) => h && h.result).filter((x) => x && x.title);
+      const seen = new Set();
+      const songs = [...pick('lyric'), ...pick('song')].filter((x) => { const k = `${x.title}|${x.primary_artist && x.primary_artist.name}`.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+        .slice(0, 3).map((x) => ({ title: x.title, artist: (x.primary_artist && x.primary_artist.name) || x.artist_names || '', cover: x.song_art_image_thumbnail_url || x.header_image_thumbnail_url || '' }));
+      return send({ success: true, songs });
+    } catch (e) {
+      return send({ success: false, songs: [], error: e.message });
+    }
+  }
+
   // Dig: Spotify-style Download: keeps one song in the offline cache and answers once it's there (or failed).
   // The app runs these one at a time for a whole playlist / album; the songs are kept out of the cache limit.
   if (parsedUrl.pathname === '/api/offline-save') {

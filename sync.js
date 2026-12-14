@@ -739,5 +739,9 @@
     handleLink,
     // before switching profiles (profiles.js): leaves the link service now instead of when the page goes
     stop: () => { stopLinking(); stopPeer(); },
+    // Dig: the account sync (cloud.js) carries the same snapshot through the server, merged the same way
+    snapshot: () => snapshot(),
+    applyRemote: (r) => applyRemote(r),
+    deviceId: () => device.id,
   };
 })();

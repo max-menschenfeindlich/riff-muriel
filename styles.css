@@ -9342,3 +9342,38 @@ body.cd3d-on #cover-container { display: none !important; }
 .made-tabs .preset-chip { border: none; cursor: pointer; font: inherit; }
 .genre-cover { display: flex; align-items: flex-end; padding: 10px; }
 .genre-cover-name { color: #fff; font-weight: 800; font-size: 1.15em; line-height: 1.1; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+
+/* Dig: account and profile */
+.profile-body { display: flex; flex-direction: column; gap: 14px; padding-bottom: 32px; }
+.dig-card, .dig-section { display: flex; flex-direction: column; gap: 10px; }
+.dig-section h3, .dig-card h3 { margin: 6px 0 0; }
+.dig-muted { color: var(--md-sys-color-on-surface-variant); font-size: .9em; margin: 0; }
+.dig-error { color: var(--md-sys-color-error, #f2b8b5); margin: 0; min-height: 1em; }
+.dig-auth { display: flex; flex-direction: column; gap: 10px; }
+.dig-row { display: flex; gap: 8px; align-items: center; }
+.dig-wrap { flex-wrap: wrap; }
+.dig-profile-head { display: flex; align-items: center; gap: 16px; }
+.dig-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dig-head-text h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.dig-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; }
+.dig-avatar-big { width: 96px; height: 96px; }
+.dig-avatar-blank { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.dig-avatar-btn { border: none; background: none; padding: 0; cursor: pointer; border-radius: 50%; }
+.dig-people { display: flex; flex-direction: column; gap: 6px; }
+.dig-person { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dig-person-open { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; border: none; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; padding: 4px 0; }
+.dig-person-text { display: flex; flex-direction: column; min-width: 0; }
+.dig-person-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dig-follow { flex: 0 0 auto; }
+.dig-np { display: flex; align-items: center; gap: 6px; width: 100%; border: none; background: none; color: var(--md-sys-color-primary); font: inherit; font-size: .85em; text-align: left; cursor: pointer; padding: 0 0 4px 54px; }
+.dig-np-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+.dig-check { display: flex; align-items: center; gap: 8px; }
+.dig-pl-cover img, .library-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.library-avatar { border-radius: 50%; overflow: hidden; }
+
+/* Dig: songs found from their lyrics */
+.lyrics-hit-head { font-weight: 700; margin: 4px 2px 6px; }
+.lyrics-hit { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; margin-bottom: 6px; border: none; border-radius: 12px; cursor: pointer; text-align: left; font: inherit; color: var(--md-sys-color-on-surface); background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent); }
+.lyrics-hit img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; }
+.lyrics-hit > span { display: flex; flex-direction: column; min-width: 0; }
+.lyrics-hit > span > span { font-size: .85em; color: var(--md-sys-color-on-surface-variant); }

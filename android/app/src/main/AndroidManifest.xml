@@ -25,6 +25,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Transcendig: Dig in the share sheet of TikTok (and any app sharing a link or text) -->
+            <intent-filter android:label="Transcendig">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
             <!-- muriel://link?code=… from the QR code in Settings → Sync (opens the app and links it) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

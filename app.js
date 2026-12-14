@@ -8172,6 +8172,62 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  // Dig: Transcendig: "Share → Dig" from TikTok finds the song the video uses; a YouTube or SoundCloud link plays;
+  // any other text is searched
+  async function transcendig(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return;
+    const url = (raw.match(/https?:\/\/\S+/) || [])[0] || '';
+    const search = (q) => { switchView('discover'); if (el.searchInput) el.searchInput.value = q; performSearch(q); };
+    if (url && /tiktok\.com\//i.test(url)) {
+      showToast(Tm('Transcendig: listening to the TikTok…'), 'info');
+      try {
+        const d = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/tiktok-sound?url=${encodeURIComponent(url)}`)).json();
+        if (d && d.success && d.title && !d.original) { showToast(Tm('Transcendig: {0} – {1}', d.title, d.author), 'success'); search(`${d.title} ${d.author}`); return; }
+        if (d && d.success && d.original) { showToast(Tm("This TikTok uses its own sound ({0}): it isn't a released song", d.author), 'info'); search(d.author); return; }
+      } catch (e) {}
+      showToast(Tm("Transcendig couldn't read this TikTok"), 'error');
+      return;
+    }
+    const audio = url && audioFromLink(url);
+    if (audio) { playTrack({ id: audio.id, platform: audio.platform, url: audio.url, title: raw.replace(url, '').trim() || url, artist: '' }); return; }
+    search(raw.replace(/https?:\/\/\S+/g, '').trim() || raw);
+  }
+  {
+    const take = async () => {
+      try {
+        const P = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ShareIn;
+        if (!P) return;
+        const r = await P.take();
+        if (r && r.text) transcendig(r.text);
+      } catch (e) {}
+    };
+    window.addEventListener('digshare', take);
+    setTimeout(take, 2500);
+  }
+
+  // Dig: typed a line of lyrics? the song it's from, on top of the results
+  async function findSongsByLyrics(query, token) {
+    const box = document.getElementById('search-lyrics-container');
+    if (!box) return;
+    box.innerHTML = '';
+    if (query.split(/\s+/).length < 4) return;
+    try {
+      const d = await (await fetch(`http://127.0.0.1:${state.serverPort}/api/lyrics-find?q=${encodeURIComponent(query)}`)).json();
+      if (state.searchToken !== token || !d || !Array.isArray(d.songs) || !d.songs.length) return;
+      // a title search finds the song already: only lyrics that aren't the title are worth a card
+      const fold = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      const songs = d.songs.filter((x) => !fold(query).includes(fold(x.title)) || fold(x.title).length < 4);
+      if (!songs.length) return;
+      box.innerHTML = `<div class="lyrics-hit-head">${escapeHtml(T('These lyrics are from'))}</div>` + songs.map((x, i) => `<button type="button" class="lyrics-hit" data-i="${i}">${x.cover ? `<img src="${escapeHtml(x.cover)}" alt="" loading="lazy">` : ''}<span><b>${escapeHtml(x.title)}</b><span>${escapeHtml(x.artist)}</span></span></button>`).join('');
+      box.querySelectorAll('.lyrics-hit').forEach((b) => b.addEventListener('click', () => {
+        const x = songs[Number(b.dataset.i)];
+        if (el.searchInput) el.searchInput.value = `${x.title} ${x.artist}`;
+        performSearch(`${x.title} ${x.artist}`);
+      }));
+    } catch (e) {}
+  }
+
   async function performSearch(query) {
     if (!query || !query.trim()) return;
     // a shared playlist link pasted into the search bar adds the playlist
@@ -8232,6 +8288,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const showArtists = localStorage.getItem('muriel_search_artists') !== '0';
       const trimmedQuery = query.trim();
+      findSongsByLyrics(trimmedQuery, searchToken);
       if (showArtists && trimmedQuery.length >= 3) {
         fetchArtistCardForSearch(trimmedQuery, searchToken, data.tracks);
       }
@@ -10360,7 +10417,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const shortcut = (view, k, name, sub) => `<button type="button" class="library-row" data-view="${view}"><span class="library-icon">${svg(k)}</span><span class="library-text"><b>${escapeHtml(T(name))}</b>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</span></button>`;
     const nFav = (state.favorites || []).length;
     const nOff = Object.keys(off).length;
-    body.innerHTML = shortcut('favorites', 'heart', 'Liked songs', Tf('{0} songs', nFav))
+    const cloudMe = window.DigCloud && window.DigCloud.signedIn() ? window.DigCloud.me() : null;
+    const profileRow = `<button type="button" class="library-row library-profile" data-view="profile"><span class="library-icon library-avatar">${cloudMe && cloudMe.avatar ? `<img src="${escapeHtml(cloudMe.avatar)}" alt="">` : svg('artist')}</span><span class="library-text"><b>${escapeHtml(cloudMe ? (cloudMe.display_name || cloudMe.username) : T('Your profile'))}</b><span>${escapeHtml(cloudMe ? `@${cloudMe.username} · ${T('Friends and sync')}` : T('Create your account: friends, sync, collaborative playlists'))}</span></span></button>`;
+    body.innerHTML = profileRow + shortcut('favorites', 'heart', 'Liked songs', Tf('{0} songs', nFav))
       + (nOff ? shortcut('local', 'down', 'Downloads', Tf('{0} downloaded', nOff)) : '')
       + shortcut('history', 'clock', 'Recently played', '')
       + shortcut('listenlist', 'later', 'Listenlist', '')
@@ -11303,7 +11362,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     requestAnimationFrame(() => {
       document.querySelectorAll('.no-enter-anim').forEach(c => c.classList.remove('no-enter-anim'));
-      [document.getElementById('view-library'), el.viewDiscover, el.viewFavorites, el.viewAlbums, document.getElementById('view-artists'), document.getElementById('view-listenlist'), el.viewLocal, el.viewHistory, el.viewQueue, el.viewPlaylistDetail, el.viewAlbum, el.viewArtist, el.viewSettings].forEach(v => {
+      [document.getElementById('view-profile'), document.getElementById('view-library'), el.viewDiscover, el.viewFavorites, el.viewAlbums, document.getElementById('view-artists'), document.getElementById('view-listenlist'), el.viewLocal, el.viewHistory, el.viewQueue, el.viewPlaylistDetail, el.viewAlbum, el.viewArtist, el.viewSettings].forEach(v => {
         if (v) v.classList.remove('active');
       });
 
@@ -11313,8 +11372,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
           // Dig: on the phone, everything you keep sits under one Library tab (like Spotify's)
           const libNav = document.getElementById('nav-library');
-          if (libNav && isPhoneApp && ['library', 'favorites', 'albums', 'listenlist', 'artists', 'local', 'history', 'playlist-detail'].includes(viewName)) libNav.classList.add('active');
-          if (viewName === 'library') {
+          if (libNav && isPhoneApp && ['profile', 'library', 'favorites', 'albums', 'listenlist', 'artists', 'local', 'history', 'playlist-detail'].includes(viewName)) libNav.classList.add('active');
+          if (viewName === 'profile') {
+            const v = document.getElementById('view-profile');
+            if (v) v.classList.add('active');
+            if (window.DigCloud) window.DigCloud.showMe();
+          } else if (viewName === 'library') {
             const v = document.getElementById('view-library');
             if (v) v.classList.add('active');
             renderLibraryView();
@@ -17911,6 +17974,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const btnDownloadPlaylist = document.getElementById('btn-download-playlist');
+  {
+    const b = document.getElementById('btn-collab-playlist');
+    if (b) b.addEventListener('click', () => { if (window.DigCloud && state.currentPlaylistId) window.DigCloud.openCollabPicker(state.currentPlaylistId); });
+  }
   if (btnDownloadPlaylist) {
     btnDownloadPlaylist.addEventListener('click', () => {
       const pl = (state.playlists || []).find(p => p.id === state.currentPlaylistId);
@@ -22737,6 +22804,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const savePlaylists = () => { localStorage.setItem('devsize_playlists', JSON.stringify(state.playlists)); renderPlaylistsList(); window.dispatchEvent(new Event('muriel:library')); };
   window.MurielCore = {
     state,
+    openAlbum: (a) => openAlbum(a),
+    openArtistProfile: (name, o) => openArtistProfile(name, o),
+    switchView: (v) => switchView(v),
     audio: el.nativeAudio,
     base: () => `http://127.0.0.1:${state.serverPort}`,
     thumb: (t) => getTrackThumbUrl(t),
