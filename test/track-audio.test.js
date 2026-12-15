@@ -56,3 +56,14 @@ test('speed/pitch presets', () => {
   assert.strictEqual(TA.makePreset('   ', G), null);
   assert.deepStrictEqual(TA.cleanPresets([p, null, { id: 'x' }, { id: 'y', name: 'Y', values: { speed: 5 } }]).map(x => x.values.speed), [0.9, 2]);
 });
+
+test('Dig: a song keeps its own equalizer and effects too; tempo-only entries are unchanged', () => {
+  const TA = require('../track-audio');
+  const g = { speed: 1, speedPitch: 1, pitch: 0, volume: 1, reverb: 10, distortion: 0, echo: 0, eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eq: { low: 0, mid: 0, high: 0 } };
+  const store = TA.setEntry({}, 'yt:1', { ...TA.normalizeEntry({}, TA.normalizeEntry(g)), eqBands: [20, 12, 9, 4, 0, -2, -1, 1, 2, 2], distortion: 28 });
+  const eff = TA.effectiveSettings(g, store['yt:1'], false);
+  assert.deepStrictEqual(eff.eqBands, [12, 12, 9, 4, 0, -2, -1, 1, 2, 2]);
+  assert.strictEqual(eff.distortion, 28);
+  assert.strictEqual(eff.reverb, 10);
+  assert.deepStrictEqual(TA.effectiveSettings(g, store['yt:1'], true).eqBands, g.eqBands);
+});

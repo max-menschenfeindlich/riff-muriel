@@ -18,6 +18,19 @@
     return key === 'pitch' ? Math.round(c) : round2(c);
   }
 
+  // Dig: the equalizer and effects can be a song's own too ("For this track only" in their tabs). They're kept
+  // only when the entry or its base has them, so tempo-only entries stay as they were.
+  const FX_NUM = { reverb: [0, 100], distortion: [0, 100], echo: [0, 100] };
+  const db = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(-12, Math.min(12, n)) : 0; };
+  function fxValue(k, v) {
+    if (v == null) return null;
+    if (FX_NUM[k]) { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(FX_NUM[k][1], Math.max(FX_NUM[k][0], n))) : null; }
+    if (k === 'eqBands') return Array.isArray(v) && v.length === 10 ? v.map(db) : null;
+    if (k === 'eq') return v && typeof v === 'object' ? { low: db(v.low), mid: db(v.mid), high: db(v.high) } : null;
+    return null;
+  }
+  const FX_KEYS = [...Object.keys(FX_NUM), 'eqBands', 'eq'];
+
   // the tempo values a saved entry (or anything shaped like one) holds, filled in from `base`
   function normalizeEntry(entry, base) {
     const b = base || DEFAULTS;
@@ -25,6 +38,11 @@
     for (const k of KEYS) {
       const v = entry && entry[k] != null ? clampValue(k, entry[k]) : null;
       out[k] = v == null ? (b[k] != null ? b[k] : DEFAULTS[k]) : v;
+    }
+    for (const k of FX_KEYS) {
+      const v = fxValue(k, entry && entry[k]);
+      const fallback = fxValue(k, b[k]);
+      if (v != null) out[k] = v; else if (fallback != null) out[k] = fallback;
     }
     return out;
   }
@@ -91,7 +109,7 @@
     return PRESET_KEYS.every(k => Math.abs(s[k] - preset.values[k]) < 0.001);
   }
 
-  const api = { KEYS, DEFAULTS, BUILTIN_PRESETS, clampValue, normalizeEntry, effectiveSettings, setEntry, cleanStore,
+  const api = { KEYS, FX_KEYS, DEFAULTS, BUILTIN_PRESETS, clampValue, normalizeEntry, effectiveSettings, setEntry, cleanStore,
     presetValues, makePreset, cleanPresets, presetMatches };
   if (typeof module !== 'undefined') module.exports = api;
   else window.MurielTrackAudio = api;

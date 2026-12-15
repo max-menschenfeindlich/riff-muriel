@@ -82,6 +82,8 @@
     const lyrics = document.getElementById('lyrics-container');
     // a finger on a seek bar or slider is seeking, not closing the sheet (#21)
     if (e.target.closest('input[type="range"], .scrubber-track-container, [role="slider"]')) { startY = null; return; }
+    // the queue: dragging, swiping and scrolling its songs moved the whole sheet (and closed it); only its header drags the sheet
+    if (e.target.closest('#queue-tracks-list')) { startY = null; return; }
     startY = (lyrics && lyrics.contains(e.target) && lyrics.scrollTop > 0) ? null : t.clientY;
   }, { passive: true });
   // one transform write per frame, and no CSS transition while the finger drags (it lagged behind)

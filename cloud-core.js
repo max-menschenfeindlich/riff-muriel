@@ -52,7 +52,32 @@
     return out;
   }
 
-  const api = { cleanUsername, validUsername, emailFor, publicPlaylists, spotifyHistory, slimTrack };
+  // the artists someone plays most (history: newest first, each play once), for friends' "musical match"
+  function topArtists(history, n = 40) {
+    const count = new Map();
+    for (const t of history || []) {
+      const name = t && String(t.artist || '').split(/,|&| feat\.? | ft\.? | x /i)[0].trim();
+      if (!name || /unknown|various/i.test(name)) continue;
+      const k = name.toLowerCase();
+      const c = count.get(k) || { name, n: 0 };
+      c.n++; count.set(k, c);
+    }
+    return [...count.values()].sort((a, b) => b.n - a.n).slice(0, n).map((c) => c.name);
+  }
+  // how alike two people's artists are, 0..100, and the artists they share (in the first list's order)
+  function musicalMatch(mine, theirs) {
+    const key = (s) => String(s || '').trim().toLowerCase();
+    const a = [...new Set((mine || []).map(key).filter(Boolean))];
+    const b = new Set((theirs || []).map(key).filter(Boolean));
+    if (!a.length || !b.size) return { score: 0, shared: [] };
+    const sharedKeys = a.filter((k) => b.has(k));
+    const names = new Map((mine || []).map((s) => [key(s), String(s).trim()]));
+    // sqrt keeps a handful of shared favourites from reading as "no match" between two long lists
+    const score = Math.round(100 * Math.sqrt(sharedKeys.length / Math.min(a.length, b.size)));
+    return { score: Math.min(100, score), shared: sharedKeys.map((k) => names.get(k)) };
+  }
+
+  const api = { topArtists, musicalMatch, cleanUsername, validUsername, emailFor, publicPlaylists, spotifyHistory, slimTrack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DigCloudCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

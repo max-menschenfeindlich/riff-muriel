@@ -8805,7 +8805,6 @@ body.mini .profile-switch { display: none; }
    the Spotify-style home and "Your artists" ---- */
 #nav-albums.nav-collapsed { max-height: 0; opacity: 0; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; pointer-events: none; }
 body.hide-albums-tab #nav-albums,
-body.hide-albums-tab #btn-save-album { display: none !important; }
 #nav-artists.nav-collapsed { max-height: 0; opacity: 0; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; pointer-events: none; }
 body.hide-artists-tab #nav-artists { display: none !important; }
 .followed-artists-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 24px 18px; padding: 8px 0 32px; }
@@ -9377,3 +9376,36 @@ body.cd3d-on #cover-container { display: none !important; }
 .lyrics-hit img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; }
 .lyrics-hit > span { display: flex; flex-direction: column; min-width: 0; }
 .lyrics-hit > span > span { font-size: .85em; color: var(--md-sys-color-on-surface-variant); }
+
+/* Dig: Muriel Encore is not in Recently played any more */
+#btn-open-encore { display: none !important; }
+
+.profile-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+
+/* Dig: Library like Spotify's */
+.lib-filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px 0 2px; }
+.lib-filters::-webkit-scrollbar { display: none; }
+.lib-filter { border: none; cursor: pointer; font: inherit; flex: 0 0 auto; }
+.lib-tools { display: flex; align-items: center; justify-content: space-between; margin: 6px 2px; }
+.lib-tools-right { display: flex; gap: 6px; }
+.lib-sort { border: none; background: none; color: var(--md-sys-color-on-surface); font: inherit; font-weight: 600; cursor: pointer; padding: 6px 0; }
+.lib-list { display: flex; flex-direction: column; gap: 2px; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 10px; }
+.lib-grid .lib-item { flex-direction: column; align-items: stretch; padding: 4px; gap: 6px; }
+.lib-grid .library-icon, .lib-grid .library-cover { width: 100%; height: auto; aspect-ratio: 1; }
+.lib-grid .library-icon svg { width: 38%; height: 38%; }
+.lib-round .library-cover, .lib-round .library-cover img { border-radius: 50%; }
+.library-cover img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.lib-pin { display: inline-flex; margin-right: 4px; color: var(--md-sys-color-primary); vertical-align: -1px; }
+.lib-hint { margin-top: 12px; text-align: center; }
+.lib-item { -webkit-touch-callout: none; user-select: none; }
+
+/* Dig: lyrics timing correction */
+.lyrics-sync-bar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 2px 0 6px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.lyrics-sync-bar .btn-icon-pill { width: 28px; height: 28px; min-width: 28px; font-size: 16px; line-height: 1; }
+.lyrics-sync-bar[hidden] { display: none; }
+
+.dig-song { display: flex; align-items: center; gap: 6px; }
+.dig-song .library-row { flex: 1 1 auto; min-width: 0; }
+.dig-match-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.1); overflow: hidden; margin: 4px 0 10px; }
+.dig-match-bar span { display: block; height: 100%; background: var(--accent, #1db954); border-radius: 4px; }

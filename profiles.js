@@ -59,16 +59,20 @@
 
   // ---------- top bar: avatar + switcher ----------
   let menu = null;
+  // Dig: the top-right button is your Dig account now (cloud.js): its photo, and a tap opens the profile page.
+  // The old local profiles are gone from the app; the open one keeps its data.
   function renderSwitcher() {
     const btn = document.getElementById('profile-switch');
     if (!btn) return;
+    const cloud = window.DigCloud && window.DigCloud.signedIn() ? window.DigCloud.me() : null;
     const me = P.current();
-    const many = P.list().length > 1;
-    btn.innerHTML = `${avatar(me)}${many ? `<span class="profile-switch-name">${esc(me.name)}</span>` : ''}`;
-    btn.classList.toggle('named', many);
-    btn.title = many ? I18n.Tf('{0} · switch profile', me.name) : I18n.T('Profiles');
-    btn.setAttribute('aria-label', I18n.Tf('Profile: {0}. Switch profile', me.name));
+    btn.innerHTML = cloud && cloud.avatar ? `<span class="profile-avatar"><img src="${esc(cloud.avatar)}" alt=""></span>` : avatar(me);
+    btn.classList.remove('named');
+    btn.title = cloud ? `@${cloud.username}` : I18n.T('Your profile');
+    btn.setAttribute('aria-label', btn.title);
+    btn.removeAttribute('aria-haspopup');
   }
+  window.addEventListener('dig:account', renderSwitcher);
   function mountSwitcher() {
     const bar = document.getElementById('titlebar');
     if (!bar || document.getElementById('profile-switch')) return;
@@ -78,7 +82,7 @@
     btn.className = 'profile-switch';
     btn.setAttribute('aria-haspopup', 'menu');
     bar.insertBefore(btn, bar.querySelector('.titlebar-controls'));
-    btn.addEventListener('click', (e) => { e.stopPropagation(); if (menu) closeMenu(); else openMenu(); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (window.MurielCore && window.MurielCore.switchView) window.MurielCore.switchView('profile'); });
     renderSwitcher();
   }
 
@@ -286,7 +290,7 @@
   }
 
   mountSwitcher();
-  mount();
+  // shortcut: Settings → Profiles (local profiles) isn't mounted any more; the code stays for the open profile's data
   // another language, or its words just came in: names and counts are put together here
   window.addEventListener('muriel:i18n', () => { if (!editing && !adding) render(); });
   // a photo that came in from a linked device (sync.js)

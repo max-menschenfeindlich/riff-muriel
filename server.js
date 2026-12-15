@@ -3738,8 +3738,11 @@ async function fetchLyricsDirect(title, artist, duration = 0) {
   const tries = [[t0, a0, dur], [t0, a0, 0], [t0, a1, 0], [t1, a0, 0]].filter(([t, a, d], i) => t && a && (i !== 1 || dur));
   const exact = await Promise.all(tries.map(([t, a, d]) => lrclibJson(`/api/get?${q({ track_name: t, artist_name: a, duration: d })}`)));
   let plain = null;
+  // Dig: the length of the recording the lyrics were timed on ([length:] tag): a music video is longer (an intro),
+  // and the app shifts the lines by the difference
+  const withLength = (hit) => (Number(hit.duration) > 0 ? `[length:${String(Math.floor(hit.duration / 60)).padStart(2, '0')}:${String(Math.round(hit.duration % 60)).padStart(2, '0')}]\n${hit.syncedLyrics}` : hit.syncedLyrics);
   for (const hit of exact) {
-    if (hit && hit.syncedLyrics) return hit.syncedLyrics;
+    if (hit && hit.syncedLyrics) return withLength(hit);
     if (hit && hit.plainLyrics && !plain) plain = hit.plainLyrics;
   }
   const primary = want.artists.find((a) => !/[,&]/.test(a)) || a0 || '';
@@ -3751,7 +3754,7 @@ async function fetchLyricsDirect(title, artist, duration = 0) {
   if (!plain && !searches.some((list) => pickBest(list, want, dur))) searches.push(await lrclibJson(`/api/search?${q({ track_name: t0 })}`));
   for (const list of searches) {
     const best = pickBest(list, want, dur);
-    if (best && best.syncedLyrics) return best.syncedLyrics;
+    if (best && best.syncedLyrics) return withLength(best);
     if (best && best.plainLyrics && !plain) plain = best.plainLyrics;
   }
   return plain;

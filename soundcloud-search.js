@@ -118,9 +118,14 @@ function toAlbum(p) {
 async function soundcloudAlbumSearchApi(query, opts) {
   const get = apiGetter(opts);
   const [own, found] = await Promise.all([
-    namedAccount(query, get).then((a) => (a ? allPages(get, `/users/${a.user.id}/albums?limit=200&linked_partitioning=1`).then((l) => l.filter(titled(a.words))) : [])).catch(() => []),
+    namedAccount(query, get).then((a) => (a ? Promise.all([
+      allPages(get, `/users/${a.user.id}/albums?limit=200&linked_partitioning=1`),
+      allPages(get, `/users/${a.user.id}/playlists_without_albums?limit=200&linked_partitioning=1`).catch(() => []),
+    ]).then(([x, y]) => [...x, ...y].filter(titled(a.words))) : [])).catch(() => []),
     get(`/search/albums?q=${encodeURIComponent(query)}&limit=20`).then((b) => (b && b.collection) || []),
-  ]);
+    // mixtapes and archive uploads are often plain sets, not marked "album"
+    get(`/search/playlists?q=${encodeURIComponent(query)}&limit=20`).then((b) => (b && b.collection) || []).catch(() => []),
+  ]).then(([a, b, c]) => [a, [...b, ...c]]);
   const seen = new Set();
   return [...own, ...found].filter((p) => p && p.id && !seen.has(p.id) && seen.add(p.id)).map(toAlbum);
 }

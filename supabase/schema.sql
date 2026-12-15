@@ -79,3 +79,36 @@ end $$;
 grant usage on schema public to anon, authenticated;
 grant all on all tables in schema public to authenticated;
 alter default privileges in schema public grant all on tables to authenticated;
+
+-- Dig: the artists you play most, for your friends' "musical match"
+alter table public.profiles add column if not exists top_artists jsonb not null default '[]'::jsonb;
+
+-- Dig: songs you upload as an artist. The files go in the "uploads" storage bucket (your own folder only); the
+-- songs' details in public.uploads. Signed-in people (your friends) can list and play them.
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('uploads', 'uploads', true, 52428800)
+on conflict (id) do update set public = true, file_size_limit = 52428800;
+drop policy if exists "uploads: own folder add" on storage.objects;
+create policy "uploads: own folder add" on storage.objects for insert to authenticated
+  with check (bucket_id = 'uploads' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "uploads: own folder remove" on storage.objects;
+create policy "uploads: own folder remove" on storage.objects for delete to authenticated
+  using (bucket_id = 'uploads' and (storage.foldername(name))[1] = auth.uid()::text);
+
+create table if not exists public.uploads (
+  id uuid primary key default gen_random_uuid(),
+  owner uuid not null references auth.users on delete cascade,
+  title text not null check (char_length(title) between 1 and 120),
+  path text not null,
+  cover text check (char_length(cover) <= 120000),
+  duration real,
+  created_at timestamptz not null default now()
+);
+alter table public.uploads enable row level security;
+drop policy if exists "uploads: signed-in people read" on public.uploads;
+create policy "uploads: signed-in people read" on public.uploads for select to authenticated using (true);
+drop policy if exists "uploads: own add" on public.uploads;
+create policy "uploads: own add" on public.uploads for insert to authenticated with check (auth.uid() = owner);
+drop policy if exists "uploads: own remove" on public.uploads;
+create policy "uploads: own remove" on public.uploads for delete to authenticated using (auth.uid() = owner);
+grant all on public.uploads to authenticated;

@@ -25,3 +25,13 @@ test('listening history in the shape of Spotify\'s export, one entry per play', 
   assert.strictEqual(out.length, 2);
   assert.deepStrictEqual([out[0].ts, out[0].ms_played, out[0].master_metadata_track_name, out[0].master_metadata_album_artist_name, out[0].master_metadata_album_album_name], ['2026-12-01T12:00:00Z', 150000, 'Song', 'Artist', 'Album']);
 });
+
+test('top artists and the musical match between two friends', () => {
+  const h = [{ artist: 'Drake' }, { artist: 'drake, Future' }, { artist: 'SpaceGhostPurrp' }, { artist: 'Unknown artist' }, {}];
+  assert.deepStrictEqual(C.topArtists(h), ['Drake', 'SpaceGhostPurrp']);
+  assert.deepStrictEqual(C.musicalMatch(['Drake', 'Future'], ['future', 'drake']), { score: 100, shared: ['Drake', 'Future'] });
+  assert.deepStrictEqual(C.musicalMatch(['Drake'], []), { score: 0, shared: [] });
+  const m = C.musicalMatch(['A', 'B', 'C', 'D'], ['a', 'x', 'y', 'z']);
+  assert.strictEqual(m.score, 50);
+  assert.deepStrictEqual(m.shared, ['A']);
+});

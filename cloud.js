@@ -163,7 +163,12 @@
       await http(`/rest/v1/profiles?id=eq.${uid()}`, { method: 'PATCH', body: { ...body, updated_at: new Date().toISOString() } });
       lastPublished = h;
     } catch (e) { console.warn('[dig cloud] profile', e); }
+    // apart, so a server without the top_artists column (schema.sql not run again) still gets the rest
+    const top = C.topArtists(read('devsize_history', []));
+    const th = hash(top);
+    if (th !== lastTop) http(`/rest/v1/profiles?id=eq.${uid()}`, { method: 'PATCH', body: { top_artists: top } }).then(() => { lastTop = th; }, () => {});
   }
+  let lastTop = '';
   const publishSoon = (ms = 5000) => { clearTimeout(publishTimer); publishTimer = setTimeout(publishProfile, ms); };
   let lastNp = '';
   setInterval(async () => {
@@ -171,8 +176,9 @@
     const st = core().state || {};
     const t = st.currentTrack;
     const playing = !!(core().audio && !core().audio.paused);
-    const np = t && playing ? { title: t.title, artist: t.artist, thumbnail: /^https?:/.test(t.thumbnail || '') ? t.thumbnail : '', id: t.id, url: t.url, platform: t.platform, at: Date.now() } : null;
-    const key = np ? `${np.platform}:${np.id}` : '';
+    const hosting = !!(jam && jam.me === 'host');
+    const np = t && (playing || hosting) ? { title: t.title, artist: t.artist, thumbnail: /^https?:/.test(t.thumbnail || '') ? t.thumbnail : '', id: t.id, url: t.url, platform: t.platform, at: Date.now(), ...(hosting ? { jam: true } : {}) } : null;
+    const key = np ? `${np.platform}:${np.id}:${hosting ? 'jam' : ''}:${Math.floor(Date.now() / 600e3)}` : '';
     if (key === lastNp) return;
     lastNp = key;
     try { await http(`/rest/v1/profiles?id=eq.${uid()}`, { method: 'PATCH', body: { now_playing: np } }); } catch (e) {}
@@ -185,7 +191,7 @@
     const r = rawSet.call(this, key, value);
     if (!applying && this === window.localStorage && WATCH.has(key) && signedIn()) {
       syncSoon();
-      if (key === PL_KEY || key === 'muriel_followed_artists') publishSoon();
+      if (key === PL_KEY || key === 'muriel_followed_artists' || key === 'devsize_history') publishSoon(key === 'devsize_history' ? 60e3 : 5000);
       if (key === PL_KEY) pushCollabSoon();
     }
     return r;
@@ -268,35 +274,183 @@
   }
 
   // ---------- Realtime (Phoenix channels over one WebSocket) ----------
+  // channels: topic -> { config, onMessage }; joined again after every reconnect
   let rt = null;
+  const channels = new Map();
   function startRealtime() {
     if (!signedIn() || rt || !window.WebSocket) return;
     let ws = null, beat = 0, ref = 0, closed = false, retry = 0;
-    const send = (m) => { try { ws.send(JSON.stringify({ ...m, ref: String(++ref) })); } catch (e) {} };
+    const send = (m) => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...m, ref: String(++ref) })); } catch (e) {} };
+    const join = (topic, ch) => send({ topic, event: 'phx_join', payload: { config: ch.config, access_token: session && session.access_token } });
     const open = () => {
       ws = new WebSocket(`${SUPABASE_URL.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(SUPABASE_KEY)}&vsn=1.0.0`);
       ws.onopen = () => {
         retry = 0;
-        send({ topic: 'realtime:dig', event: 'phx_join', payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: 'shared_playlists' }, { event: 'UPDATE', schema: 'public', table: 'profiles' }] }, access_token: session && session.access_token } });
+        channels.forEach((ch, topic) => join(topic, ch));
         clearInterval(beat);
         beat = setInterval(() => send({ topic: 'phoenix', event: 'heartbeat', payload: {} }), 25e3);
       };
       ws.onmessage = (e) => {
         let m;
         try { m = JSON.parse(e.data); } catch (err) { return; }
-        if (m.event !== 'postgres_changes' || !m.payload || !m.payload.data) return;
-        const d = m.payload.data;
-        if (d.table === 'shared_playlists' && d.record && d.type !== 'DELETE') receiveShared(d.record);
-        if (d.table === 'profiles' && d.record && d.record.id !== uid()) onFriendUpdate(d.record);
+        const ch = channels.get(m.topic);
+        if (ch) ch.onMessage(m);
       };
       ws.onclose = () => { clearInterval(beat); if (!closed) setTimeout(open, Math.min(30e3, 1000 * 2 ** retry++)); };
       ws.onerror = () => { try { ws.close(); } catch (e) {} };
     };
+    channels.set('realtime:dig', {
+      config: { postgres_changes: [{ event: '*', schema: 'public', table: 'shared_playlists' }, { event: 'UPDATE', schema: 'public', table: 'profiles' }] },
+      onMessage(m) {
+        if (m.event !== 'postgres_changes' || !m.payload || !m.payload.data) return;
+        const d = m.payload.data;
+        if (d.table === 'shared_playlists' && d.record && d.type !== 'DELETE') receiveShared(d.record);
+        if (d.table === 'profiles' && d.record && d.record.id !== uid()) onFriendUpdate(d.record);
+      },
+    });
     open();
     rt = {
       close() { closed = true; clearInterval(beat); try { ws.close(); } catch (e) {} },
       reconnect() { try { ws.close(); } catch (e) {} },
+      join(topic, config, onMessage) { channels.set(topic, { config, onMessage }); join(topic, channels.get(topic)); },
+      leave(topic) { if (channels.delete(topic)) send({ topic, event: 'phx_leave', payload: {} }); },
+      broadcast(topic, event, payload) { send({ topic, event: 'broadcast', payload: { type: 'broadcast', event, payload } }); },
     };
+  }
+
+  // ---------- Jam: listen together. The host plays; everyone in the Jam hears the same song at the same moment,
+  // and can add songs to the host's queue. Friends see "In a Jam" on the host and join from there. ----------
+  let jam = null; // { host, topic, me: 'host' | 'guest', name }
+  const jamTrack = (t) => (t ? { id: t.id, title: t.title, artist: t.artist, album: t.album, url: t.url, platform: t.platform, thumbnail: /^https?:/.test(t.thumbnail || '') ? t.thumbnail : '', duration: t.duration } : null);
+  function jamState() {
+    const st = core().state || {}, a = core().audio;
+    return { track: jamTrack(st.currentTrack), pos: a ? a.currentTime : 0, playing: !!(a && !a.paused), at: Date.now(), next: (st.queue || []).slice((st.queueIndex || 0) + 1, (st.queueIndex || 0) + 11).map(jamTrack) };
+  }
+  let jamTimer = 0, lastJamKey = '';
+  function hostTick() {
+    if (!jam || jam.me !== 'host' || !rt) return;
+    rt.broadcast(jam.topic, 'state', jamState());
+  }
+  function onJamMessage(m) {
+    if (!jam || m.event !== 'broadcast' || !m.payload) return;
+    const { event, payload } = m.payload;
+    if (jam.me === 'host') {
+      if (event === 'add' && payload && payload.track) { core().addToQueue(payload.track); toast(Tf('{0} added {1}', payload.from || T('A friend'), payload.track.title), 'info'); hostTick(); }
+      if (event === 'hello') hostTick();
+      return;
+    }
+    if (event === 'state' && payload) followHost(payload);
+    if (event === 'end') { toast(T('The Jam is over'), 'info'); leaveJam(true); }
+  }
+  // a guest: the host's song, at the host's moment (what was said a moment ago, plus the time it took to arrive)
+  function followHost(s) {
+    jam.last = s;
+    const st = core().state || {}, a = core().audio;
+    if (!s.track || !a) return;
+    const key = `${s.track.platform}:${s.track.id}`;
+    const mine = st.currentTrack ? `${st.currentTrack.platform || 'youtube'}:${st.currentTrack.id}` : '';
+    const target = s.pos + (s.playing ? Math.max(0, Date.now() - s.at) / 1000 : 0);
+    if (key !== mine) {
+      if (lastJamKey === key) return; // already loading it
+      lastJamKey = key;
+      core().playTrack(s.track, [s.track, ...(s.next || []).filter(Boolean)], 0);
+      const seekWhenReady = () => { if (Math.abs(a.currentTime - target) > 2) core().seek(target + 0.5); };
+      a.addEventListener('playing', seekWhenReady, { once: true });
+      return;
+    }
+    lastJamKey = key;
+    if (s.playing && a.paused) core().togglePlay();
+    if (!s.playing && !a.paused) core().togglePlay();
+    if (s.playing && Math.abs(a.currentTime - target) > 2.5) core().seek(target);
+  }
+  async function startJam() {
+    if (!signedIn()) { toast(T('Sign in to your Dig account first'), 'info'); return; }
+    startRealtime();
+    if (!rt) { toast(T('Jam needs a connection'), 'error'); return; }
+    jam = { host: uid(), topic: `realtime:jam-${uid()}`, me: 'host' };
+    rt.join(jam.topic, { broadcast: { self: false, ack: false } }, onJamMessage);
+    clearInterval(jamTimer);
+    jamTimer = setInterval(hostTick, 4000);
+    const a = core().audio;
+    if (a) ['play', 'pause', 'seeked', 'loadedmetadata'].forEach((ev) => a.addEventListener(ev, hostTick));
+    lastNp = ''; // "In a Jam" on your profile at once
+    toast(T('Jam started: your friends can join from your profile'), 'success');
+    render();
+  }
+  function joinJam(hostId, name) {
+    if (!signedIn()) return;
+    startRealtime();
+    if (!rt) return;
+    if (jam) leaveJam(true);
+    jam = { host: hostId, topic: `realtime:jam-${hostId}`, me: 'guest', name };
+    rt.join(jam.topic, { broadcast: { self: false, ack: false } }, onJamMessage);
+    setTimeout(() => rt && rt.broadcast(jam.topic, 'hello', { from: me && me.username }), 800);
+    toast(Tf('You joined {0}\'s Jam', name || ''), 'success');
+    render();
+  }
+  function leaveJam(quiet) {
+    if (!jam) return;
+    if (jam.me === 'host' && rt) rt.broadcast(jam.topic, 'end', {});
+    clearInterval(jamTimer);
+    if (rt) rt.leave(jam.topic);
+    jam = null; lastJamKey = ''; lastNp = '';
+    if (!quiet) toast(T('You left the Jam'), 'info');
+    render();
+  }
+  // a guest's "Add to queue" goes to the host's queue
+  function jamAdd(track) {
+    if (!jam || jam.me !== 'guest' || !rt) return false;
+    rt.broadcast(jam.topic, 'add', { track: jamTrack(track), from: me && (me.display_name || me.username) });
+    toast(T('Added to the Jam'), 'success');
+    return true;
+  }
+
+  // ---------- your songs, as an artist: uploaded to the server's storage, on your profile for friends ----------
+  const publicUrl = (path) => `${SUPABASE_URL}/storage/v1/object/public/uploads/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const pickFile = (accept) => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = accept;
+    input.addEventListener('change', () => resolve((input.files && input.files[0]) || null));
+    input.click();
+  });
+  const audioLength = (file) => new Promise((resolve) => {
+    const a = new Audio(); const url = URL.createObjectURL(file);
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(Number.isFinite(a.duration) ? a.duration : 0); };
+    a.onerror = () => { URL.revokeObjectURL(url); resolve(0); };
+    a.src = url;
+  });
+  async function uploadSong() {
+    const file = await pickFile('audio/*,.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac');
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) { toast(T('Songs up to 50 MB'), 'error'); return; }
+    const title = (window.prompt(T('Song title'), file.name.replace(/\.[^.]+$/, '')) || '').trim().slice(0, 120);
+    if (!title) return;
+    const cover = window.confirm(T('Add a cover picture?')) ? await pickPhoto() : null;
+    toast(T('Uploading…'), 'info');
+    const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || 'mp3').toLowerCase();
+    const path = `${uid()}/${Date.now().toString(36)}.${ext}`;
+    await fresh();
+    const r = await fetch(`${SUPABASE_URL}/storage/v1/object/uploads/${path}`, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${session.access_token}`, 'Content-Type': file.type || 'audio/mpeg', 'x-upsert': 'false' }, body: file });
+    if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(/row-level|policy|bucket/i.test(t) ? T('The server refuses: run supabase/schema.sql again in Supabase (SQL Editor)') : `${T('Upload failed')} (${r.status})`); }
+    await http('/rest/v1/uploads', { method: 'POST', body: { owner: uid(), title, path, cover, duration: await audioLength(file) } });
+    toast(T('Your song is on your profile'), 'success');
+    render();
+  }
+  async function songsOf(id) { return (await http(`/rest/v1/uploads?owner=eq.${id}&select=*&order=created_at.desc`)) || []; }
+  const uploadTrack = (u, artist) => ({ id: `dig_${u.id}`, platform: 'dig', url: publicUrl(u.path), title: u.title, artist, thumbnail: u.cover || '', duration: u.duration || 0 });
+  function songsHtml(list, own) {
+    if (!list.length) return `<p class="dig-muted">${esc(own ? T('Upload your own songs: your friends can play them from your profile.') : T('No songs yet'))}</p>`;
+    return list.map((u, i) => `<div class="dig-song"><button type="button" class="library-row" data-act="play-song" data-i="${i}"><span class="library-cover">${u.cover ? `<img src="${esc(u.cover)}" alt="">` : ''}</span><span class="library-text"><b>${esc(u.title)}</b><span>${esc(u.duration ? `${Math.floor(u.duration / 60)}:${String(Math.round(u.duration % 60)).padStart(2, '0')}` : '')}</span></span></button>${own ? `<button type="button" class="btn-icon-pill" data-act="delete-song" data-i="${i}" aria-label="${esc(T('Delete'))}" title="${esc(T('Delete'))}">×</button>` : ''}</div>`).join('');
+  }
+  async function fillSongs(b, id, artist, own) {
+    const box = b.querySelector('.dig-songs');
+    if (!box) return;
+    try {
+      const list = await songsOf(id);
+      b._songs = list.map((u) => ({ row: u, track: uploadTrack(u, artist) }));
+      box.innerHTML = songsHtml(list, own);
+    } catch (e) { box.innerHTML = `<p class="dig-error">${esc(friendlyError(e))}</p>`; }
   }
 
   // ---------- the profile page ----------
@@ -307,6 +461,7 @@
   function body() { return document.getElementById('profile-body'); }
 
   function render() {
+    window.dispatchEvent(new Event('dig:account')); // the top-right photo follows
     const b = body();
     if (!b) return;
     if (!signedIn()) return renderSignedOut(b);
@@ -340,7 +495,9 @@
         <button type="button" class="btn-outline-pill" data-act="export">${esc(T('Export my listening history'))}</button>
         <button type="button" class="btn-outline-pill" data-act="signout">${esc(T('Sign out'))}</button>
       </div>
+      <div class="dig-section dig-jam"><h3>Jam</h3>${jam ? `<p class="dig-muted">${esc(jam.me === 'host' ? T('Your Jam is on: friends who join hear what you play') : Tf('In {0}\'s Jam', jam.name || ''))}</p><button type="button" class="btn-outline-pill" data-act="jam-leave">${esc(jam.me === 'host' ? T('End the Jam') : T('Leave the Jam'))}</button>` : `<p class="dig-muted">${esc(T('Listen together: your friends hear what you play, at the same moment, and can add songs.'))}</p><button type="button" class="btn-pill-primary" data-act="jam-start">${esc(T('Start a Jam'))}</button>`}</div>
       <p class="dig-muted dig-sync-line">${esc(syncState.at ? Tf('Synced {0}', new Date(syncState.at).toLocaleTimeString()) : T('Syncing…'))}</p>
+      <div class="dig-section"><div class="dig-row" style="justify-content:space-between"><h3>${esc(T('Your songs'))}</h3><button type="button" class="btn-outline-pill" data-act="upload">${esc(T('Upload a song'))}</button></div><div class="dig-songs"></div></div>
       <div class="dig-section"><h3>${esc(T('Add friends'))}</h3>
         <input class="pill-text-input dig-search" type="search" placeholder="${esc(T('Search a @username or a name'))}" autocapitalize="none" spellcheck="false">
         <div class="dig-people dig-search-results"></div></div>
@@ -348,6 +505,7 @@
       <div class="dig-section"><h3>${esc(T('On your profile'))}</h3>
         <label class="dig-check"><input type="checkbox" data-act="show-playlists" ${localStorage.getItem('dig_profile_playlists') === '0' ? '' : 'checked'}> ${esc(T('Show my playlists'))}</label>
         <p class="dig-muted">${esc(Tf('{0} playlists, {1} followed artists', C.publicPlaylists(read(PL_KEY, [])).length, (read('muriel_followed_artists', []) || []).length))}</p></div>`;
+    fillSongs(b, uid(), p.display_name || p.username, true);
     try {
       const [ing, ers] = await Promise.all([followingIds(), followerIds()]);
       const people = await profilesById(ing);
@@ -367,6 +525,7 @@
     return `<div class="dig-person" data-id="${esc(p.id)}">
       <button type="button" class="dig-person-open" data-act="open" data-id="${esc(p.id)}">${avatarHtml(p)}<span class="dig-person-text"><b>${esc(p.display_name || p.username)}</b><span class="dig-muted">@${esc(p.username)}${mutual ? ` · ${esc(T('Friends'))}` : ''}</span></span></button>
       ${npHtml(p.now_playing)}
+      ${p.now_playing && p.now_playing.jam && Date.now() - (p.now_playing.at || 0) < 15 * 60e3 && !(jam && jam.host === p.id) ? `<button type="button" class="btn-pill-primary" data-act="jam-join" data-id="${esc(p.id)}" data-name="${esc(p.display_name || p.username)}">${esc(T('Join the Jam'))}</button>` : ''}
       <button type="button" class="${following ? 'btn-outline-pill' : 'btn-pill-primary'} dig-follow" data-act="${following ? 'unfollow' : 'follow'}" data-id="${esc(p.id)}">${esc(following ? T('Added') : T('Add'))}</button>
     </div>`;
   }
@@ -385,12 +544,26 @@
           <span class="dig-muted">${esc(Tf('{0} following · {1} followers', ing.length, ers.length))}</span></div></div>
         <div class="dig-row"><button type="button" class="${following ? 'btn-outline-pill' : 'btn-pill-primary'}" data-act="${following ? 'unfollow' : 'follow'}" data-id="${esc(id)}">${esc(following ? T('Added') : T('Add'))}</button></div>
         ${npHtml(p.now_playing)}
+        ${matchHtml(p)}
+        <div class="dig-section"><h3>${esc(T('Songs'))}</h3><div class="dig-songs"></div></div>
         <div class="dig-section"><h3>${esc(T('Playlists'))}</h3>${pls.length ? pls.map((pl, i) => `<button type="button" class="library-row" data-act="their-pl" data-i="${i}"><span class="library-cover dig-pl-cover">${pl.cover || (pl.tracks[0] && pl.tracks[0].thumbnail) ? `<img src="${esc(pl.cover || pl.tracks[0].thumbnail)}" alt="">` : ''}</span><span class="library-text"><b>${esc(pl.name)}</b><span>${esc(Tf('{0} songs', pl.tracks.length))}</span></span></button>`).join('') : `<p class="dig-muted">${esc(T('No public playlists'))}</p>`}</div>
         <div class="dig-section"><h3>${esc(T('Followed artists'))}</h3><div class="dig-row dig-wrap">${arts.length ? arts.map((a) => `<button type="button" class="preset-chip" data-act="artist" data-name="${esc(a.name)}">${esc(a.name)}</button>`).join('') : `<p class="dig-muted">${esc(T('None yet'))}</p>`}</div></div>`;
       b._their = p;
+      fillSongs(b, id, p.display_name || p.username, false);
     } catch (e) {
       b.innerHTML = `<p class="dig-error">${esc(friendlyError(e))}</p>`;
     }
+  }
+  // your artists against theirs: a score and what you share
+  function matchHtml(p) {
+    const name = (a) => a && (a.name || a);
+    const mine = [...C.topArtists(read('devsize_history', [])), ...(read('muriel_followed_artists', []) || []).map(name)];
+    const theirs = [...(Array.isArray(p.top_artists) ? p.top_artists : []), ...(Array.isArray(p.followed_artists) ? p.followed_artists : []).map(name)];
+    if (!theirs.length || !mine.length) return '';
+    const m = C.musicalMatch(mine, theirs);
+    return `<div class="dig-section dig-match"><h3>${esc(Tf('Musical match: {0}%', m.score))}</h3><div class="dig-match-bar"><span style="width:${m.score}%"></span></div>
+      ${m.shared.length ? `<p class="dig-muted">${esc(T('You both listen to'))}</p><div class="dig-row dig-wrap">${m.shared.slice(0, 12).map((a) => `<button type="button" class="preset-chip" data-act="artist" data-name="${esc(a)}">${esc(a)}</button>`).join('')}</div>` : `<p class="dig-muted">${esc(T('No artists in common yet'))}</p>`}
+      ${Array.isArray(p.top_artists) && p.top_artists.length ? `<p class="dig-muted">${esc(T('Their most played'))}: ${esc(p.top_artists.slice(0, 8).join(', '))}</p>` : ''}</div>`;
   }
   function onFriendUpdate(p) {
     // a friend's "listening to" changed: the rows on the page follow
@@ -503,6 +676,18 @@
         else { await navigator.clipboard.writeText(text); toast(T('Copied'), 'success'); }
       } else if (act === 'sync') { await syncNow(); await pullShared(); toast(T('Synced'), 'success'); render(); }
       else if (act === 'export') await exportListening();
+      else if (act === 'upload') await uploadSong();
+      else if (act === 'play-song') { const list = body()._songs || []; const i = Number(t.dataset.i); if (list[i]) core().playTrack(list[i].track, list.map((x) => x.track), i); }
+      else if (act === 'delete-song') {
+        const x = (body()._songs || [])[Number(t.dataset.i)];
+        if (!x || !window.confirm(Tf('Delete "{0}"?', x.row.title))) return;
+        await http(`/rest/v1/uploads?id=eq.${x.row.id}`, { method: 'DELETE' });
+        await fetch(`${SUPABASE_URL}/storage/v1/object/uploads/${x.row.path}`, { method: 'DELETE', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${session.access_token}` } }).catch(() => {});
+        render();
+      }
+      else if (act === 'jam-start') await startJam();
+      else if (act === 'jam-join') joinJam(t.dataset.id, t.dataset.name);
+      else if (act === 'jam-leave') leaveJam();
       else if (act === 'signout') await signOut();
       else if (act === 'follow' || act === 'unfollow') {
         t.disabled = true;
@@ -548,6 +733,7 @@
     });
   }
 
-  window.DigCloud = { render, signedIn, me: () => me, syncNow, openCollabPicker, exportListening, isCollab: (id) => !!collab[id], showMe: () => { view = { kind: 'me', id: '' }; render(); } };
+  window.DigCloud = { jamAdd, inJam: () => (jam ? jam.me : ''), startJam, leaveJam, render, signedIn, me: () => me, syncNow, openCollabPicker, exportListening, isCollab: (id) => !!collab[id], showMe: () => { view = { kind: 'me', id: '' }; render(); } };
+  setTimeout(() => window.dispatchEvent(new Event('dig:account')), 0);
   if (signedIn()) setTimeout(() => { startRealtime(); syncNow(); pullShared(); publishSoon(3000); }, 4000);
 })();
