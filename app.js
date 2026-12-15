@@ -9231,9 +9231,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const artist = ((parsed && parsed.artists[0]) || String(track.artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0]).trim();
     const songTitle = ((parsed && parsed.titles[0]) || track.title || '').trim();
     track = { ...track, title: songTitle, artist };
-    const ask = async (q) => {
+    // platform '': iTunes; 'youtube': YouTube Music's albums; 'soundcloud': SoundCloud's
+    const ask = async (q, platform = '') => {
       try {
-        const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(q)}`);
+        const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(q)}${platform ? `&platform=${platform}` : ''}`);
         const data = await res.json();
         return data && data.success && Array.isArray(data.albums) ? data.albums : [];
       } catch (e) { return null; }
@@ -9248,17 +9249,29 @@ document.addEventListener('DOMContentLoaded', async () => {
         return data && data.success && data.album ? { ...data.album, tracks: data.tracks } : null;
       } catch (e) { return null; }
     };
+    // an album of this artist; with a known album name, only that album (never another of the artist's)
+    const titleKey = (x) => Lib.albumKey(x, 'x').split('|')[0];
+    const named = track.album ? titleKey(track.album) : '';
+    const pick = (list) => {
+      const a = Lib.pickTrackAlbum(list || [], track);
+      if (!a || !named) return a;
+      const k = titleKey(a.title);
+      return k && (k === named || k.startsWith(named) || named.startsWith(k)) ? a : null;
+    };
     let album = trackVideoId(track) ? await songAlbum() : null;
-    if (album) { openAlbum(album); return; }
-    let albums = track.album ? await ask(`${track.album} ${artist}`) : [];
-    album = albums && Lib.pickTrackAlbum(albums, track);
-    if (!album) {
-      const bySong = await ask(`${songTitle} ${artist}`);
-      if (bySong === null && albums === null) { showToast(Tm("Couldn't reach the album service"), 'error'); return; }
-      album = Lib.pickTrackAlbum(bySong || [], track);
+    // then by the album's name, then by the song's: YouTube Music (and SoundCloud for its songs) and iTunes
+    const platforms = track.platform === 'soundcloud' ? ['soundcloud', 'youtube', ''] : ['youtube', ''];
+    let reached = false;
+    for (const q of [track.album ? `${track.album} ${artist}` : '', `${songTitle} ${artist}`].filter(Boolean)) {
+      for (const platform of platforms) {
+        if (album) break;
+        const list = await ask(q, platform);
+        if (list !== null) reached = true;
+        album = pick(list);
+      }
     }
-    // YouTube Music knows albums iTunes doesn't (mixtapes, archive uploads)
     if (!album && !trackVideoId(track)) album = await songAlbum();
+    if (!album && !reached) { showToast(Tm("Couldn't reach the album service"), 'error'); return; }
     if (!album) { showToast(Tm("Couldn't find this song's album"), 'info'); return; }
     openAlbum(album);
   }
