@@ -174,8 +174,11 @@ function findSongAlbum(json, videoId, title) {
   const rows = findAll(json && json.contents, 'musicResponsiveListItemRenderer');
   const want = titleKey(title);
   const col0 = (r) => runsText(r.flexColumns && r.flexColumns[0] && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text);
+  // the video itself, else the same title, else a title that starts the same ("On Sight" / "On Sight (Explicit)")
+  const near = (k) => want && k && (k.startsWith(want) || want.startsWith(k)) && Math.min(k.length, want.length) >= 4;
   const row = rows.find((r) => r.playlistItemData && r.playlistItemData.videoId === videoId)
-    || rows.find((r) => want && titleKey(col0(r)) === want);
+    || rows.find((r) => want && titleKey(col0(r)) === want)
+    || rows.find((r) => near(titleKey(col0(r))) && albumLink(r.flexColumns));
   return row ? albumLink(row.flexColumns) : '';
 }
 

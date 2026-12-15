@@ -5798,7 +5798,8 @@ async function handleSongAlbum(req, res, parsedUrl) {
   let albumId = '';
   try {
     if (ytmArtist.VIDEO_ID.test(v)) albumId = ytmArtist.findSongAlbum(await ytmRequest('next', { videoId: v, isAudioOnly: true }, 5000), v, title);
-    if (!albumId && title) albumId = ytmArtist.findSongAlbum(await ytmSearchRequest(`${title} ${artist}`.trim()), v, title);
+    // the Songs filter: its rows carry the album (the plain search's top rows are often videos, which don't)
+    if (!albumId && title) albumId = ytmArtist.findSongAlbum(await ytmSearchRequest(`${title} ${artist}`.trim(), YTM_SONGS_PARAMS), v, title);
     const found = albumId ? await lookupYtmAlbum(albumId) : null;
     return found ? send(200, { success: true, ...found }) : send(404, { success: false, error: 'Album not found' });
   } catch (e) {

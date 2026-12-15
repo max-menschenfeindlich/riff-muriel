@@ -20,6 +20,9 @@ test('findSongAlbum: the queue row of the video, else a search row with the same
   const search = { contents: { s: [row('bbbbbbbbbbb', 'Other'), row('ccccccccccc', 'Mob', [run('SPG', 'UC' + 'a'.repeat(22))], [run(' • '), run('Dark Angels', 'MPREb_dark2')])] } };
   assert.strictEqual(findSongAlbum(search, 'zzzzzzzzzzz', 'Mob'), 'MPREb_dark2');
   assert.strictEqual(findSongAlbum(search, 'zzzzzzzzzzz', 'Nope'), '');
+  // Dig: a row whose title starts the same ("On Sight (Explicit)") and that has an album
+  const near = { contents: { s: [row('fffffffffff', 'On Sight (Explicit)', [run('Kanye West', 'UC' + 'k'.repeat(22))], [run(' • '), run('Yeezus', 'MPREb_yeezus')])] } };
+  assert.strictEqual(findSongAlbum(near, 'zzzzzzzzzzz', 'On Sight'), 'MPREb_yeezus');
 });
 
 test('parseAlbumPage: header and songs, the album artist for rows that name none', () => {

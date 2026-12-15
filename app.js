@@ -9224,7 +9224,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Dig: the album a song is on (iTunes, like the album search): by its album name, or by the song itself
   async function openTrackAlbum(track) {
-    const artist = String(track.artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0].trim();
+    // Dig: the song's real title and artist, not the upload's ("Kanye West - On Sight (Official Audio)" by
+    // "KanyeWestVEVO" is "On Sight" by Kanye West): every lookup below matches on them
+    const M = window.MurielLyricsMatch;
+    const parsed = M ? M.parseForLyrics(track.title, track.artist) : null;
+    const artist = ((parsed && parsed.artists[0]) || String(track.artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0]).trim();
+    const songTitle = ((parsed && parsed.titles[0]) || track.title || '').trim();
+    track = { ...track, title: songTitle, artist };
     const ask = async (q) => {
       try {
         const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/albums/search?q=${encodeURIComponent(q)}`);
@@ -9247,9 +9253,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let albums = track.album ? await ask(`${track.album} ${artist}`) : [];
     album = albums && Lib.pickTrackAlbum(albums, track);
     if (!album) {
-      const M = window.MurielLyricsMatch;
-      const title = (M && M.parseForLyrics(track.title, track.artist).titles[0]) || track.title || '';
-      const bySong = await ask(`${title} ${artist}`);
+      const bySong = await ask(`${songTitle} ${artist}`);
       if (bySong === null && albums === null) { showToast(Tm("Couldn't reach the album service"), 'error'); return; }
       album = Lib.pickTrackAlbum(bySong || [], track);
     }
